@@ -28,6 +28,18 @@ saved in the browser's `localStorage`.
 
 ## Point it at observeflow-server
 
+Two ways to run against the real server:
+
+**Served by the server (one origin, no proxy).** Build in `http` mode and set
+`management.ui_dir` in the server config to the `dist` directory:
+
+```sh
+VITE_API_MODE=http npm run build
+# server config: "management": { "ui_dir": "/path/to/observeflow-ui/dist" }
+```
+
+**Vite dev server.**
+
 ```sh
 cp .env.example .env
 # set VITE_API_MODE=http
@@ -35,9 +47,13 @@ OBSERVEFLOW_SERVER=http://localhost:8080 npm run dev
 ```
 
 With `VITE_API_BASE_URL` empty, the dev server proxies `/api` to
-`OBSERVEFLOW_SERVER`. The server must implement [docs/api-contract.md](docs/api-contract.md);
-today it only has the ingestion RPC, so `http` mode is ready for when those APIs
-land. `VITE_INGEST_URL` sets the endpoint shown in SDK setup instructions.
+`OBSERVEFLOW_SERVER`. If the UI is hosted on another origin, add that origin to
+the server's `management.allowed_origins`. `VITE_INGEST_URL` sets the endpoint
+shown in the SDK setup instructions.
+
+The management API (auth, organizations, projects, services, keys, alert rules,
+issue state) is live. Telemetry views return `501` until the server stores
+telemetry for querying. See [docs/api-contract.md](docs/api-contract.md).
 
 ## Scripts
 
@@ -47,7 +63,9 @@ land. `VITE_INGEST_URL` sets the endpoint shown in SDK setup instructions.
 | `npm run build` | Type-check and build to `dist/` |
 | `npm run preview` | Serve the production build |
 | `npm run typecheck` | Type-check only |
-| `npm test` | Unit tests (mock backend contract and trace tree) |
+| `npm test` | Unit tests (mock backend, route contract, trace tree) |
+| `npm run gen:api` | Regenerate `src/services/generated/api.ts` from the server's `openapi.json` |
+| `npm run check:api` | Fail if the generated types are stale |
 
 ## Layout
 
@@ -59,6 +77,7 @@ src/
                   metrics, alerts, services, projects, organizations, settings, telemetry
   services/api    HTTP client and API error type
   services/mock   in-browser backend: control-plane store, seeded telemetry, REST router
+  services/generated  types generated from the server's OpenAPI document, and the contract check
   types/api.ts    shapes of every API request and response
 ```
 

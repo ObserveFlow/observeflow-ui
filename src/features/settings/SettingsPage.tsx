@@ -99,12 +99,13 @@ function GeneralTab() {
           <CardHeader title="Delete organization" description="Deletes every project, service, API key, alert rule and membership. Telemetry is removed by retention." />
           <CardBody>
             <ConfirmButton
+              typeToConfirm={org.slug}
               title={`Delete ${org.name}?`}
               description="Every member loses access and every API key stops working. This cannot be undone."
               confirmLabel="Delete organization"
-              onConfirm={async () => {
+              onConfirm={async (typed) => {
                 try {
-                  await orgApi.remove(org.id)
+                  await orgApi.remove(org.id, typed)
                   await refresh()
                   navigate('/')
                 } catch (e) {
@@ -150,9 +151,6 @@ function SecurityTab() {
             </div>
             <Switch checked={s.require_email_verification} onCheckedChange={(v) => setS((x) => ({ ...x, require_email_verification: v }))} disabled={!admin} label="Require verified email" />
           </div>
-          <Field label="Session timeout (minutes)" htmlFor="sess" hint="Signed-in sessions expire after this much inactivity. 15 to 43,200.">
-            <Input id="sess" type="number" min={15} max={43200} value={s.session_timeout_minutes} onChange={(e) => setS((x) => ({ ...x, session_timeout_minutes: Number(e.target.value) }))} disabled={!admin} className="w-40" />
-          </Field>
           <Field label="Allowed email domains" htmlFor="domains" hint="Only these domains can be invited. Leave empty to allow any.">
             <Input id="domains" value={domains} onChange={(e) => setDomains(e.target.value)} placeholder="example.com, example.org" disabled={!admin} />
           </Field>

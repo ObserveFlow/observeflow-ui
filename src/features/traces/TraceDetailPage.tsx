@@ -21,7 +21,7 @@ export default function TraceDetailPage() {
   const { traceId = '' } = useParams()
   const { project, p } = useProject()
   const [params, setParams] = useSearchParams()
-  const trace = useQuery({ queryKey: ['trace', traceId], queryFn: () => telemetryApi.trace(traceId, project.id) })
+  const trace = useQuery({ queryKey: ['trace', traceId], queryFn: () => telemetryApi.trace(traceId, { org_id: project.organization_id, project_id: project.id }) })
   const selectedId = params.get('span')
   const select = (id: string) =>
     setParams(
@@ -164,7 +164,7 @@ function TraceView({ trace, selectedId, onSelect }: { trace: Trace; selectedId: 
         </Card>
         <Card className="2xl:sticky 2xl:top-4 2xl:self-start">
           {selected ? (
-            <SpanPanel node={selected} trace={trace} projectId={project.id} start={bounds.start} />
+            <SpanPanel node={selected} trace={trace} orgId={project.organization_id} projectId={project.id} start={bounds.start} />
           ) : (
             <EmptyState title="Select a span" className="py-16">Click a row in the timeline to see its attributes, errors and logs.</EmptyState>
           )}
@@ -234,13 +234,13 @@ function countDescendants(n: SpanNode): number {
   return n.children.reduce((a, c) => a + 1 + countDescendants(c), 0)
 }
 
-function SpanPanel({ node, trace, projectId, start }: { node: SpanNode; trace: Trace; projectId: string; start: number }) {
+function SpanPanel({ node, trace, orgId, projectId, start }: { node: SpanNode; trace: Trace; orgId: string; projectId: string; start: number }) {
   const { p } = useProject()
   const s: Span = node.span
   const errors = trace.errors.filter((e) => e.span_id === s.span_id)
   const logs = useQuery({
     queryKey: ['span-logs', trace.trace_id, s.span_id],
-    queryFn: () => telemetryApi.logs({ project_id: projectId, from: s.start - 3_600_000, to: s.start + s.duration_ms + 3_600_000, trace_id: trace.trace_id, span_id: s.span_id, limit: 50 }),
+    queryFn: () => telemetryApi.logs({ org_id: orgId, project_id: projectId, from: s.start - 3_600_000, to: s.start + s.duration_ms + 3_600_000, trace_id: trace.trace_id, span_id: s.span_id, limit: 50 }),
   })
   return (
     <div>

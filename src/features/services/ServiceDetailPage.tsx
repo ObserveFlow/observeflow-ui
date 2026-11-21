@@ -22,7 +22,7 @@ import { formatDate, timeAgo } from '@/lib/format'
 import { API_MODE } from '@/services/api/client'
 import { errorMessage } from '@/services/api/errors'
 import type { Language, Service } from '@/types/api'
-import { serviceApi, serviceKeys } from './api'
+import { refOf, serviceApi, serviceKeys } from './api'
 import { ApiKeyTable } from './ApiKeyTable'
 import { CreateKeyDialog } from './CreateKeyDialog'
 import { IntegrationStatus } from './IntegrationStatus'
@@ -30,8 +30,8 @@ import { SdkInstructions } from './SdkInstructions'
 
 export default function ServiceDetailPage() {
   const { serviceId = '' } = useParams()
-  const { p } = useProject()
-  const service = useQuery({ queryKey: serviceKeys.one(serviceId), queryFn: () => serviceApi.get(serviceId), refetchInterval: (q) => (q.state.data?.last_seen_at ? false : 4000) })
+  const { p, project } = useProject()
+  const service = useQuery({ queryKey: serviceKeys.one(serviceId), queryFn: () => serviceApi.get({ org: project.organization_id, project: project.id, service: serviceId }), refetchInterval: (q) => (q.state.data?.last_seen_at ? false : 4000) })
   const [tab, setTab] = useUrlString('tab', 'setup')
   if (service.isPending) return <PageSpinner />
   if (service.isError)
@@ -86,7 +86,7 @@ function SetupTab({ service }: { service: Service }) {
   const toast = useToast()
   const { can } = useProject()
   const test = useMutation({
-    mutationFn: () => serviceApi.testEvent(service.id, env),
+    mutationFn: () => serviceApi.testEvent(refOf(service), env),
     onSuccess: () => {
       toast.success('Test events sent: one log and one error')
       qc.invalidateQueries({ queryKey: serviceKeys.one(service.id) })
@@ -141,7 +141,7 @@ function SetupTab({ service }: { service: Service }) {
 
 function KeysTab({ service }: { service: Service }) {
   const { can, project } = useProject()
-  const keys = useQuery({ queryKey: serviceKeys.keys(service.id), queryFn: () => serviceApi.keys(service.id) })
+  const keys = useQuery({ queryKey: serviceKeys.keys(service.id), queryFn: () => serviceApi.keys(refOf(service)) })
   const [open, setOpen] = useState(false)
   return (
     <Card>
@@ -161,7 +161,7 @@ function EnvironmentsTab({ service }: { service: Service }) {
   const qc = useQueryClient()
   const toast = useToast()
   const [name, setName] = useState('')
-  const add = useSubmit((n: string) => serviceApi.addEnvironment(service.id, n))
+  const add = useSubmit((n: string) => serviceApi.addEnvironment(refOf(service), n))
   const refresh = () => qc.invalidateQueries({ queryKey: serviceKeys.one(service.id) }).then(() => qc.invalidateQueries({ queryKey: serviceKeys.list(service.project_id) }))
   return (
     <Card>
@@ -178,7 +178,7 @@ function EnvironmentsTab({ service }: { service: Service }) {
                 confirmLabel="Remove"
                 onConfirm={async () => {
                   try {
-                    await serviceApi.removeEnvironment(e.id)
+                    await serviceApi.removeEnvironment(refOf(service), e.id)
                     await refresh()
                   } catch (err) {
                     toast.error(errorMessage(err))
@@ -218,7 +218,7 @@ function SettingsTab({ service }: { service: Service }) {
   const toast = useToast()
   const navigate = useNavigate()
   const [form, setForm] = useState({ description: service.description, language: service.integration.language, framework: service.integration.framework })
-  const save = useSubmit(() => serviceApi.update(service.id, form))
+  const save = useSubmit(() => serviceApi.update(refOf(service), form))
   const admin = can('admin')
   const lang = LANGUAGES.find((l) => l.value === form.language)
   return (
@@ -270,7 +270,7 @@ function SettingsTab({ service }: { service: Service }) {
               confirmLabel="Delete service"
               onConfirm={async () => {
                 try {
-                  await serviceApi.remove(service.id)
+                  await serviceApi.remove(refOf(service))
                   await qc.invalidateQueries({ queryKey: serviceKeys.list(project.id) })
                   await qc.invalidateQueries({ queryKey: projectKeys.list(org.id) })
                   navigate(p('services'))
@@ -293,7 +293,7 @@ function SampleTraffic({ service }: { service: Service }) {
   const qc = useQueryClient()
   const [on, setOn] = useState(service.last_seen_at !== null)
   const m = useMutation({
-    mutationFn: (enabled: boolean) => serviceApi.sampleTraffic(service.id, enabled),
+    mutationFn: (enabled: boolean) => serviceApi.sampleTraffic(refOf(service), enabled),
     onSuccess: (_, enabled) => {
       setOn(enabled)
       qc.invalidateQueries()

@@ -1,21 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/services/api/client'
-import type { AuditEntry, Invitation, Member, Organization, Role, UsageResponse } from '@/types/api'
+import type { AuditEntry, CreatedInvitation, Invitation, ItemList, Member, Organization, Role, UsageResponse } from '@/types/api'
+
+const o = (org: string) => `/api/v1/orgs/${org}`
 
 export const orgApi = {
-  list: () => api.get<Array<Organization & { role: Role }>>('/api/v1/organizations'),
-  create: (name: string) => api.post<Organization>('/api/v1/organizations', { name }),
-  get: (id: string) => api.get<Organization>(`/api/v1/organizations/${id}`),
-  update: (id: string, body: Partial<Pick<Organization, 'name'>> & { settings?: Partial<Organization['settings']> }) => api.patch<Organization>(`/api/v1/organizations/${id}`, body),
-  remove: (id: string) => api.delete(`/api/v1/organizations/${id}`),
-  members: (organization_id: string) => api.get<Member[]>('/api/v1/members', { organization_id }),
-  updateMember: (id: string, role: Role) => api.patch<Member>(`/api/v1/members/${id}`, { role }),
-  removeMember: (id: string) => api.delete(`/api/v1/members/${id}`),
-  invitations: (organization_id: string) => api.get<Invitation[]>('/api/v1/invitations', { organization_id }),
-  invite: (body: { organization_id: string; email: string; role: Role }) => api.post<Invitation>('/api/v1/invitations', body),
-  revokeInvite: (id: string) => api.delete(`/api/v1/invitations/${id}`),
-  audit: (organization_id: string) => api.get<AuditEntry[]>('/api/v1/audit-logs', { organization_id }),
-  usage: (organization_id: string, days: number) => api.get<UsageResponse>('/api/v1/dashboard/usage', { organization_id, days }),
+  list: async () => (await api.get<ItemList<Organization & { role: Role }>>('/api/v1/orgs')).items,
+  create: (name: string) => api.post<Organization>('/api/v1/orgs', { name }),
+  get: (org: string) => api.get<Organization & { role: Role }>(o(org)),
+  update: (org: string, body: { name?: string; settings?: Partial<Organization['settings']> }) => api.patch<Organization>(o(org), body),
+  /** confirm must be the organization's slug. */
+  remove: (org: string, confirm: string) => api.request<void>('DELETE', o(org), { confirm }),
+  members: async (org: string) => (await api.get<ItemList<Member>>(`${o(org)}/members`)).items,
+  updateMember: (org: string, userId: string, role: Role) => api.patch<Member>(`${o(org)}/members/${userId}`, { role }),
+  removeMember: (org: string, userId: string) => api.delete(`${o(org)}/members/${userId}`),
+  invitations: async (org: string) => (await api.get<ItemList<Invitation>>(`${o(org)}/invitations`)).items,
+  invite: (org: string, body: { email: string; role: Role }) => api.post<CreatedInvitation>(`${o(org)}/invitations`, body),
+  revokeInvite: (org: string, id: string) => api.delete(`${o(org)}/invitations/${id}`),
+  audit: async (org: string) => (await api.get<ItemList<AuditEntry>>(`${o(org)}/audit-log`, { limit: 100 })).items,
+  usage: (org: string, days: number) => api.get<UsageResponse>(`${o(org)}/usage`, { days }),
 }
 
 export const orgKeys = {
@@ -29,11 +32,6 @@ export const orgKeys = {
 
 export const useOrganization = (id: string | undefined) => useQuery({ queryKey: orgKeys.one(id ?? ''), queryFn: () => orgApi.get(id!), enabled: !!id })
 export const useMembers = (orgId: string) => useQuery({ queryKey: orgKeys.members(orgId), queryFn: () => orgApi.members(orgId) })
-
-export function useInvalidateOrg(orgId: string) {
-  const qc = useQueryClient()
-  return () => qc.invalidateQueries({ queryKey: orgKeys.one(orgId) })
-}
 
 export function useCreateOrganization() {
   const qc = useQueryClient()

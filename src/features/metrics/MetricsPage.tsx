@@ -33,7 +33,7 @@ export default function MetricsPage() {
   const color = useServiceColor()
   const q = useQuery({
     queryKey: ['metrics', project.id, range.from, range.to, svc, envs],
-    queryFn: () => telemetryApi.metrics({ project_id: project.id, from: range.from, to: range.to, service_id: svc, environment: envs }),
+    queryFn: () => telemetryApi.metrics({ org_id: project.organization_id, project_id: project.id, from: range.from, to: range.to, service_id: svc, environment: envs }),
     placeholderData: keepPreviousData,
   })
   const d = q.data

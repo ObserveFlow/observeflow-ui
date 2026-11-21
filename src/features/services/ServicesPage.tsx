@@ -18,7 +18,7 @@ const h = columnHelper<Service>()
 
 export default function ServicesPage() {
   const { project, can, p } = useProject()
-  const services = useServices(project.id)
+  const services = useServices(project.organization_id, project.id)
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState(params.get('new') === '1' && can('admin'))
   const navigate = useNavigate()

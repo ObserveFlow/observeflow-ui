@@ -14,7 +14,7 @@ import { useAuth } from '@/features/auth/AuthProvider'
 import { useSubmit } from '@/features/auth/useSubmit'
 import { orgApi } from '@/features/organizations/api'
 import { projectApi, projectKeys } from '@/features/projects/api'
-import { serviceApi, serviceKeys } from '@/features/services/api'
+import { serviceApi, serviceKeys, type ServiceRef } from '@/features/services/api'
 import { SdkInstructions } from '@/features/services/SdkInstructions'
 import { SecretReveal } from '@/features/services/SecretReveal'
 import { emptyService, ServiceFields } from '@/features/services/ServiceForm'
@@ -88,11 +88,11 @@ export default function OnboardingPage() {
             />
           )}
           {step === 'project' && orgId && <ProjectStep orgId={orgId} onDone={(id) => go('service', { project: id })} />}
-          {step === 'service' && projectId && <ServiceStep projectId={projectId} onDone={(id) => go('key', { service: id })} />}
-          {step === 'key' && serviceId && <KeyStep serviceId={serviceId} onDone={(secret, env) => go('install', { env, ...(secret ? { k: '1' } : {}) })} />}
+          {step === 'service' && projectId && <ServiceStep orgId={orgId} projectId={projectId} onDone={(id) => go('key', { service: id })} />}
+          {step === 'key' && serviceId && <KeyStep svcRef={{ org: orgId, project: projectId, service: serviceId }} onDone={(secret, env) => go('install', { env, ...(secret ? { k: '1' } : {}) })} />}
           {step === 'install' && serviceId && (
             <InstallStep
-              serviceId={serviceId}
+              svcRef={{ org: orgId, project: projectId, service: serviceId }}
               env={params.get('env') ?? 'production'}
               onAddAnother={() => go('service')}
               onFinish={() => {
@@ -136,12 +136,12 @@ function ProjectStep({ orgId, onDone }: { orgId: string; onDone: (id: string) =>
   const qc = useQueryClient()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
-  const submit = useSubmit(projectApi.create)
+  const submit = useSubmit((b: { name: string; description: string }) => projectApi.create(orgId, b))
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault()
-        const r = await submit.run({ organization_id: orgId, name, description })
+        const r = await submit.run({ name, description })
         if (r.ok) {
           await qc.invalidateQueries({ queryKey: projectKeys.list(orgId) })
           onDone(r.value.id)
@@ -168,10 +168,10 @@ function ProjectStep({ orgId, onDone }: { orgId: string; onDone: (id: string) =>
   )
 }
 
-function ServiceStep({ projectId, onDone }: { projectId: string; onDone: (id: string) => void }) {
+function ServiceStep({ orgId, projectId, onDone }: { orgId: string; projectId: string; onDone: (id: string) => void }) {
   const qc = useQueryClient()
   const [value, setValue] = useState(emptyService)
-  const submit = useSubmit((v: typeof value) => serviceApi.create(projectId, v))
+  const submit = useSubmit((v: typeof value) => serviceApi.create(orgId, projectId, v))
   return (
     <form
       onSubmit={async (e) => {
@@ -197,15 +197,16 @@ function ServiceStep({ projectId, onDone }: { projectId: string; onDone: (id: st
   )
 }
 
-function KeyStep({ serviceId, onDone }: { serviceId: string; onDone: (secret: string, env: string) => void }) {
-  const service = useQuery({ queryKey: ['service', serviceId], queryFn: () => serviceApi.get(serviceId) })
+function KeyStep({ svcRef, onDone }: { svcRef: ServiceRef; onDone: (secret: string, env: string) => void }) {
+  const serviceId = svcRef.service
+  const service = useQuery({ queryKey: ['service', serviceId], queryFn: () => serviceApi.get(svcRef) })
   const [envId, setEnvId] = useState('')
   const [origins, setOrigins] = useState('')
   const [created, setCreated] = useState<CreatedApiKey | null>(null)
   const qc = useQueryClient()
   const s = service.data
   const browser = s?.integration.language === 'react' || s?.integration.language === 'javascript'
-  const submit = useSubmit(() => serviceApi.createKey(serviceId, { environment_id: envId || s!.environments[0].id, kind: browser ? 'public' : 'secret', allowed_origins: origins.split(/[\s,]+/).filter(Boolean) }))
+  const submit = useSubmit(() => serviceApi.createKey(svcRef, { environment_id: envId || s!.environments[0].id, kind: browser ? 'public' : 'secret', allowed_origins: origins.split(/[\s,]+/).filter(Boolean) }))
   if (!s) return <Spinner />
   return (
     <div>
@@ -264,11 +265,12 @@ function KeyStep({ serviceId, onDone }: { serviceId: string; onDone: (secret: st
   )
 }
 
-function InstallStep({ serviceId, env, onFinish, onAddAnother }: { serviceId: string; env: string; onFinish: () => void; onAddAnother: () => void }) {
+function InstallStep({ svcRef, env, onFinish, onAddAnother }: { svcRef: ServiceRef; env: string; onFinish: () => void; onAddAnother: () => void }) {
+  const serviceId = svcRef.service
   const [waiting, setWaiting] = useState(true)
   const service = useQuery({
     queryKey: ['service', serviceId, 'onboarding'],
-    queryFn: () => serviceApi.get(serviceId),
+    queryFn: () => serviceApi.get(svcRef),
     refetchInterval: waiting ? 2500 : false,
   })
   const s = service.data
@@ -296,7 +298,7 @@ function InstallStep({ serviceId, env, onFinish, onAddAnother }: { serviceId: st
             onClick={async () => {
               setSending(true)
               try {
-                await serviceApi.testEvent(serviceId, env)
+                await serviceApi.testEvent(svcRef, env)
                 await service.refetch()
               } finally {
                 setSending(false)

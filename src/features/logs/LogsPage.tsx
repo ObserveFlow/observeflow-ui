@@ -38,7 +38,7 @@ export default function LogsPage() {
   const [live, setLive] = useState(false)
   const [selected, setSelected] = useState<LogEntry | null>(null)
   const relative = range.preset !== 'custom'
-  const filters = { project_id: project.id, from: range.from, to: relative && live ? Date.now() : range.to, severity: sev, service_id: svc, environment: envs, q, trace_id: traceId, span_id: spanId }
+  const filters = { org_id: project.organization_id, project_id: project.id, from: range.from, to: relative && live ? Date.now() : range.to, severity: sev, service_id: svc, environment: envs, q, trace_id: traceId, span_id: spanId }
   const key = [project.id, range.from, range.to, sev, svc, envs, q, traceId, spanId]
   const histogram = useQuery({
     queryKey: ['log-histogram', ...key],

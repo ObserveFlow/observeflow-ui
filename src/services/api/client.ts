@@ -67,6 +67,7 @@ async function request<T>(method: string, path: string, opts: RequestOptions = {
 }
 
 export const api = {
+  request: <T>(method: string, path: string, body?: unknown) => request<T>(method, path, { body }),
   get: <T>(path: string, query?: Query, signal?: AbortSignal) => request<T>('GET', path, { query, signal }),
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, { body }),
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, { body }),

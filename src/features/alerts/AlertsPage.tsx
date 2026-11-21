@@ -71,11 +71,11 @@ function RulesTab() {
   const { project, org, services, can } = useProject()
   const qc = useQueryClient()
   const toast = useToast()
-  const rules = useQuery({ queryKey: ['alert-rules', project.id], queryFn: () => alertApi.rules(project.id) })
+  const rules = useQuery({ queryKey: ['alert-rules', project.id], queryFn: () => alertApi.rules(org.id, project.id) })
   const dests = useQuery({ queryKey: ['destinations', org.id], queryFn: () => alertApi.destinations(org.id) })
   const [editing, setEditing] = useState<AlertRule | 'new' | null>(null)
   const toggle = useMutation({
-    mutationFn: (r: AlertRule) => alertApi.updateRule(r.id, { enabled: !r.enabled }),
+    mutationFn: (r: AlertRule) => alertApi.updateRule(org.id, project.id, r.id, { enabled: !r.enabled }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alert-rules', project.id] }),
     onError: (e) => toast.error(errorMessage(e)),
   })
@@ -162,7 +162,7 @@ function RuleActions({ rule, onEdit }: { rule: AlertRule; onEdit: () => void }) 
   const { project } = useProject()
   const qc = useQueryClient()
   return (
-    <ConfirmButton title="Delete alert rule" description={<>Delete <b>{rule.name}</b>? Its history is kept.</>} confirmLabel="Delete rule" onConfirm={async () => { await alertApi.deleteRule(rule.id); await qc.invalidateQueries({ queryKey: ['alert-rules', project.id] }) }}>
+    <ConfirmButton title="Delete alert rule" description={<>Delete <b>{rule.name}</b>? Its history is kept.</>} confirmLabel="Delete rule" onConfirm={async () => { await alertApi.deleteRule(project.organization_id, project.id, rule.id); await qc.invalidateQueries({ queryKey: ['alert-rules', project.id] }) }}>
       {(open) => (
         <Dropdown>
           <DropdownTrigger asChild>
@@ -184,7 +184,7 @@ function RuleDialog({ rule, destinations, onClose }: { rule: AlertRule | null; d
   const [v, setV] = useState<RuleInput>(
     rule ?? { name: '', type: 'error_rate', service_id: null, environment: 'production', threshold: 2, window_minutes: 5, severity: 'critical', destination_ids: [], enabled: true },
   )
-  const submit = useSubmit(() => (rule ? alertApi.updateRule(rule.id, v) : alertApi.createRule(project.id, v)))
+  const submit = useSubmit(() => (rule ? alertApi.updateRule(project.organization_id, project.id, rule.id, v) : alertApi.createRule(project.organization_id, project.id, v)))
   const set = <K extends keyof RuleInput>(k: K, val: RuleInput[K]) => setV((x) => ({ ...x, [k]: val }))
   const envs = [...new Set(services.flatMap((s) => s.environments.map((e) => e.name)))]
   const thresholdLabel = { error_rate: 'Error rate above (%)', latency: 'p95 latency above (ms)', critical_error: 'Crashes', availability: 'Minutes without telemetry' }[v.type]
@@ -281,7 +281,7 @@ const hh = columnHelper<AlertEvent>()
 function HistoryTab() {
   const { project } = useProject()
   const [range] = useTimeRange()
-  const history = useQuery({ queryKey: ['alert-history', project.id, range.from, range.to], queryFn: () => alertApi.history(project.id, range.from, range.to) })
+  const history = useQuery({ queryKey: ['alert-history', project.id, range.from, range.to], queryFn: () => alertApi.history(project.organization_id, project.id, range.from, range.to) })
   const columns = useMemo(
     () => [
       hh.accessor('state', { header: 'State', cell: (c) => (c.getValue() === 'firing' ? <Badge tone="critical"><Bell /> Firing</Badge> : <Badge tone="good">Resolved</Badge>) }),
@@ -314,7 +314,7 @@ function DestinationsTab() {
   const dests = useQuery({ queryKey: ['destinations', org.id], queryFn: () => alertApi.destinations(org.id) })
   const [adding, setAdding] = useState(false)
   const [form, setForm] = useState<{ type: DestinationType; name: string; target: string }>({ type: 'email', name: '', target: '' })
-  const submit = useSubmit(() => alertApi.createDestination({ organization_id: org.id, ...form }))
+  const submit = useSubmit(() => alertApi.createDestination(org.id, form))
   const placeholder = { email: 'oncall@example.com', slack: 'https://hooks.slack.com/services/…', webhook: 'https://example.com/hooks/observeflow', pagerduty: 'PagerDuty integration key' }[form.type]
   return (
     <>
@@ -337,11 +337,11 @@ function DestinationsTab() {
                 <p className="truncate font-mono text-xs text-fg-muted">{d.type === 'email' ? d.target : d.target.replace(/(https:\/\/[^/]+\/).+/, '$1…')}</p>
               </div>
               <Badge tone="outline" className="capitalize">{d.type}</Badge>
-              <Button size="sm" onClick={async () => { try { await alertApi.testDestination(d.id); toast.success(`Test notification sent to ${d.name}`) } catch (e) { toast.error(errorMessage(e)) } }}>
+              <Button size="sm" onClick={async () => { try { await alertApi.testDestination(org.id, d.id); toast.success(`Test notification sent to ${d.name}`) } catch (e) { toast.error(errorMessage(e)) } }}>
                 <Send /> Test
               </Button>
               {can('admin') && (
-                <ConfirmButton title="Remove destination" description={<>Remove <b>{d.name}</b>? Rules that use it stop notifying it.</>} confirmLabel="Remove" onConfirm={async () => { await alertApi.deleteDestination(d.id); await qc.invalidateQueries({ queryKey: ['destinations', org.id] }) }}>
+                <ConfirmButton title="Remove destination" description={<>Remove <b>{d.name}</b>? Rules that use it stop notifying it.</>} confirmLabel="Remove" onConfirm={async () => { await alertApi.deleteDestination(org.id, d.id); await qc.invalidateQueries({ queryKey: ['destinations', org.id] }) }}>
                   {(open) => <Button size="icon-sm" variant="ghost" onClick={open} aria-label={`Remove ${d.name}`}><Trash2 /></Button>}
                 </ConfirmButton>
               )}

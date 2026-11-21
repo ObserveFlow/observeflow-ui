@@ -26,7 +26,7 @@ export function AppLayout() {
   const projectList = projects.data ?? []
   const fallbackId = lastProject(orgId ?? '')
   const project = projectList.find((p) => p.id === projectId) ?? (projectId ? undefined : projectList.find((p) => p.id === fallbackId) ?? projectList[0]) ?? null
-  const services = useServices(project?.id)
+  const services = useServices(project?.organization_id, project?.id)
 
   useEffect(() => {
     if (orgId && project && projectId === project.id) rememberProject(orgId, project.id)

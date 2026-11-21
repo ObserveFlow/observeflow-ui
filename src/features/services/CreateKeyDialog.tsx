@@ -7,7 +7,7 @@ import { Input, NativeSelect, Textarea } from '@/components/ui/input'
 import { Callout } from '@/components/ui/misc'
 import { useSubmit } from '@/features/auth/useSubmit'
 import type { ApiKeyKind, CreatedApiKey, Service } from '@/types/api'
-import { serviceApi, serviceKeys } from './api'
+import { refOf, serviceApi, serviceKeys } from './api'
 import { SecretReveal } from './SecretReveal'
 
 export function CreateKeyDialog({ service, open, onOpenChange, defaultEnv }: { service: Service; open: boolean; onOpenChange: (o: boolean) => void; defaultEnv?: string }) {
@@ -19,7 +19,7 @@ export function CreateKeyDialog({ service, open, onOpenChange, defaultEnv }: { s
   const [created, setCreated] = useState<CreatedApiKey | null>(null)
   const qc = useQueryClient()
   const submit = useSubmit(() =>
-    serviceApi.createKey(service.id, { environment_id: envId, name: name || undefined, kind, allowed_origins: origins.split(/[\s,]+/).filter(Boolean) }),
+    serviceApi.createKey(refOf(service), { environment_id: envId, name: name || undefined, kind, allowed_origins: origins.split(/[\s,]+/).filter(Boolean) }),
   )
   const close = (o: boolean) => {
     onOpenChange(o)

@@ -15,7 +15,7 @@ import { CreateKeyDialog } from './CreateKeyDialog'
 
 export default function ApiKeysPage() {
   const { project, services, can } = useProject()
-  const keys = useQuery({ queryKey: serviceKeys.projectKeys(project.id), queryFn: () => serviceApi.projectKeys(project.id) })
+  const keys = useQuery({ queryKey: serviceKeys.projectKeys(project.id), queryFn: () => serviceApi.projectKeys(project.organization_id, project.id) })
   const [picking, setPicking] = useState(false)
   const [serviceId, setServiceId] = useState('')
   const [creating, setCreating] = useState(false)

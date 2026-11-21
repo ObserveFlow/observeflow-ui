@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { ConfirmButton } from '@/components/ui/confirm'
 import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from '@/components/ui/dropdown'
+import { NativeSelect } from '@/components/ui/input'
 import { EmptyState, Mono } from '@/components/ui/misc'
 import { useToast } from '@/components/ui/toast'
 import { DataTable, columnHelper } from '@/components/tables/DataTable'
@@ -22,6 +23,7 @@ export function ApiKeyTable({ keys, loading, services, canManage, showService, p
   const toast = useToast()
   const [rotated, setRotated] = useState<CreatedApiKey | null>(null)
   const [showRevoked, setShowRevoked] = useState(false)
+  const [legacy, setLegacy] = useState<ApiKey | null>(null)
   const refresh = () => {
     qc.invalidateQueries({ queryKey: serviceKeys.projectKeys(projectId) })
     for (const s of services) qc.invalidateQueries({ queryKey: serviceKeys.keys(s.id) })
@@ -66,7 +68,7 @@ export function ApiKeyTable({ keys, loading, services, canManage, showService, p
               confirmLabel="Revoke key"
               onConfirm={async () => {
                 try {
-                  await serviceApi.revokeKey(k.id)
+                  await serviceApi.revokeKey(k.organization_id, k.project_id, k.id)
                   toast.success(`${k.name} revoked`)
                   refresh()
                 } catch (e) {
@@ -84,8 +86,12 @@ export function ApiKeyTable({ keys, loading, services, canManage, showService, p
                   <DropdownContent>
                     <DropdownItem
                       onSelect={async () => {
+                        if (k.legacy) {
+                          setLegacy(k)
+                          return
+                        }
                         try {
-                          setRotated(await serviceApi.rotateKey(k.id))
+                          setRotated(await serviceApi.rotateKey(k.organization_id, k.project_id, k.id))
                           refresh()
                         } catch (e) {
                           toast.error(errorMessage(e))
@@ -117,11 +123,82 @@ export function ApiKeyTable({ keys, loading, services, canManage, showService, p
           </button>
         </div>
       )}
+      <LegacyRotateDialog
+        apiKey={legacy}
+        services={services}
+        onClose={() => setLegacy(null)}
+        onRotated={(r) => {
+          setLegacy(null)
+          setRotated(r)
+          refresh()
+        }}
+      />
       <Dialog open={!!rotated} onOpenChange={(o) => !o && setRotated(null)}>
         <DialogContent title="Key rotated" description="The old key is revoked. Deploy the new key to the service." footer={<Button variant="primary" onClick={() => setRotated(null)}>I've copied the key</Button>}>
           {rotated && <SecretReveal secret={rotated.secret} />}
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+/** Legacy keys belong to no service yet; rotating one moves it to a chosen service and environment. */
+function LegacyRotateDialog({ apiKey, services, onClose, onRotated }: { apiKey: ApiKey | null; services: Service[]; onClose: () => void; onRotated: (r: CreatedApiKey) => void }) {
+  const toast = useToast()
+  const [serviceId, setServiceId] = useState('')
+  const [envId, setEnvId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const svc = services.find((s) => s.id === serviceId)
+  const envs = svc?.environments ?? []
+  const submit = async () => {
+    if (!apiKey || !serviceId || !envId) return
+    setBusy(true)
+    try {
+      onRotated(await serviceApi.rotateKey(apiKey.organization_id, apiKey.project_id, apiKey.id, { service_id: serviceId, environment_id: envId }))
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      open={!!apiKey}
+      onOpenChange={(o) => {
+        if (!o) {
+          setServiceId('')
+          setEnvId('')
+          onClose()
+        }
+      }}
+    >
+      <DialogContent
+        title="Rotate legacy key"
+        description={<>Legacy keys came from a v1 config file. Pick the service and environment the new key belongs to; <b>{apiKey?.name}</b> is revoked.</>}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button variant="primary" disabled={!serviceId || !envId || busy} onClick={submit}>Rotate key</Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <label className="block text-sm">
+            <span className="mb-1 block text-fg-muted">Service</span>
+            <NativeSelect aria-label="Service" value={serviceId} onChange={(e) => { setServiceId(e.target.value); setEnvId('') }}>
+              <option value="">Choose a service</option>
+              {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </NativeSelect>
+          </label>
+          <label className="block text-sm">
+            <span className="mb-1 block text-fg-muted">Environment</span>
+            <NativeSelect aria-label="Environment" value={envId} disabled={!svc} onChange={(e) => setEnvId(e.target.value)}>
+              <option value="">Choose an environment</option>
+              {envs.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+            </NativeSelect>
+          </label>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }

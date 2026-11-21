@@ -49,12 +49,13 @@ export default function ProjectsPage() {
                 </Link>
                 {can('admin') && (
                   <ConfirmButton
+                    typeToConfirm={p.slug}
                     title={`Delete ${p.name}?`}
                     description="All its services, environments, API keys and alert rules are deleted. Services still using its keys stop reporting. This cannot be undone."
                     confirmLabel="Delete project"
-                    onConfirm={async () => {
+                    onConfirm={async (typed) => {
                       try {
-                        await projectApi.remove(p.id)
+                        await projectApi.remove(org.id, p.id, typed)
                         await qc.invalidateQueries({ queryKey: projectKeys.list(org.id) })
                         toast.success(`${p.name} deleted`)
                       } catch (e) {
@@ -95,7 +96,7 @@ function EditProjectDialog({ project, onClose }: { project: Project; onClose: ()
   const qc = useQueryClient()
   const [name, setName] = useState(project.name)
   const [description, setDescription] = useState(project.description)
-  const submit = useSubmit(() => projectApi.update(project.id, { name, description }))
+  const submit = useSubmit(() => projectApi.update(project.organization_id, project.id, { name, description }))
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent

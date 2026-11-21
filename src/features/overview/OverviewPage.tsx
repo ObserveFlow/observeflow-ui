@@ -31,7 +31,7 @@ export default function OverviewPage() {
   const color = useServiceColor()
   const q = useQuery({
     queryKey: ['overview', project.id, range.from, range.to, envs],
-    queryFn: () => telemetryApi.overview({ project_id: project.id, from: range.from, to: range.to, environment: envs }),
+    queryFn: () => telemetryApi.overview({ org_id: project.organization_id, project_id: project.id, from: range.from, to: range.to, environment: envs }),
     refetchInterval: range.preset === '15m' || range.preset === '1h' ? 30_000 : false,
   })
   const envOptions = useMemo(() => [...new Set(services.flatMap((s) => s.environments.map((e) => e.name)))].map((e) => ({ value: e, label: e })), [services])

@@ -57,7 +57,10 @@ interface Req {
 }
 type Handler = (req: Req) => unknown | Promise<unknown>
 
-const routes: Array<{ method: string; re: RegExp; keys: string[]; handler: Handler }> = []
+const routes: Array<{ method: string; pattern: string; re: RegExp; keys: string[]; handler: Handler }> = []
+
+/** The mock's routes in OpenAPI form (/orgs/{org}), for the contract test. */
+export const mockRoutes = () => routes.map((r) => ({ method: r.method, path: r.pattern.replace(/:([a-z_]+)/g, '{$1}') }))
 
 function route(method: string, pattern: string, handler: Handler) {
   const keys: string[] = []
@@ -69,7 +72,7 @@ function route(method: string, pattern: string, handler: Handler) {
       }) +
       '$',
   )
-  routes.push({ method, re, keys, handler })
+  routes.push({ method, pattern, re, keys, handler })
 }
 
 const fail = (status: number, code: string, message: string, fields?: Record<string, string>): never => {
@@ -189,7 +192,8 @@ function serviceOut(d: DB, s: StoredService): Service {
 function keyOut(k: DB['api_keys'][number]): ApiKey {
   const { hash: _hash, ...rest } = k
   void _hash
-  return rest
+  const svc = db().services.find((s) => s.id === k.service_id)
+  return { ...rest, service: svc?.name ?? '', legacy: (rest as Partial<ApiKey>).legacy ?? false }
 }
 
 function memberOut(d: DB, m: DB['members'][number]): Member {
@@ -340,15 +344,29 @@ route('POST', '/api/v1/auth/logout', ({ db }) => {
 })
 
 route('GET', '/api/v1/auth/me', ({ db }) => sessionFor(db, currentUser(db)))
-route('POST', '/api/v1/auth/refresh', ({ db }) => sessionFor(db, currentUser(db)))
 
+route('GET', '/api/v1/auth/sessions', ({ db }) => {
+  const u = currentUser(db)
+  const current = getSessionToken()
+  return db.sessions
+    .filter((x) => x.user_id === u.id)
+    .map((x) => ({ id: x.token.slice(0, 16), created_at: x.created_at, last_seen_at: x.created_at, ip: '127.0.0.1', user_agent: navigator.userAgent, current: x.token === current }))
+})
+
+route('DELETE', '/api/v1/auth/sessions/:id', ({ db, params }) => {
+  const u = currentUser(db)
+  const before = db.sessions.length
+  db.sessions = db.sessions.filter((x) => !(x.user_id === u.id && x.token.startsWith(params.id)))
+  if (db.sessions.length === before) fail(404, 'not_found', 'Session not found')
+  return undefined
+})
 route('PATCH', '/api/v1/auth/me', ({ db, body }) => {
   const u = currentUser(db)
   u.name = str(body, 'name', { max: 100 })
   return sessionFor(db, u)
 })
 
-route('POST', '/api/v1/auth/change-password', async ({ db, body }) => {
+route('POST', '/api/v1/auth/password', async ({ db, body }) => {
   const u = currentUser(db)
   if (u.password_hash !== (await sha256Hex(String(body.current_password ?? '')))) fail(422, 'validation_failed', 'Current password is incorrect', { current_password: 'Incorrect' })
   u.password_hash = await sha256Hex(password(body, 'new_password'))
@@ -367,13 +385,13 @@ route('POST', '/api/v1/auth/verify-email', ({ db, body }) => {
   return { verified: true }
 })
 
-route('POST', '/api/v1/auth/resend-verification', ({ db }) => {
+route('POST', '/api/v1/auth/verify-email/resend', ({ db }) => {
   const u = currentUser(db)
   if (!u.email_verified) issueVerification(db, u)
   return undefined
 })
 
-route('POST', '/api/v1/auth/forgot-password', ({ db, body }) => {
+route('POST', '/api/v1/auth/password-reset', ({ db, body }) => {
   const e = email(body)
   const u = db.users.find((x) => x.email === e)
   if (u) {
@@ -385,7 +403,7 @@ route('POST', '/api/v1/auth/forgot-password', ({ db, body }) => {
   return undefined
 })
 
-route('POST', '/api/v1/auth/reset-password', async ({ db, body }) => {
+route('POST', '/api/v1/auth/password-reset/complete', async ({ db, body }) => {
   const token = str(body, 'token')
   const t = db.tokens.find((x) => x.token === token && x.kind === 'reset')
   if (!t || Date.parse(t.expires_at) < Date.now()) fail(400, 'invalid_token', 'This reset link is invalid or has expired')
@@ -416,16 +434,16 @@ function createOrg(d: DB, user: StoredUser, name: string): Organization {
     name,
     slug,
     created_at: now(),
-    settings: { require_email_verification: true, session_timeout_minutes: 720, allowed_email_domains: [], default_member_role: 'member' },
+    settings: { require_email_verification: true, allowed_email_domains: [], default_member_role: 'member' },
   }
   d.orgs.push(org)
   d.members.push({ id: randomId(), organization_id: org.id, user_id: user.id, role: 'owner', joined_at: now() })
   return org
 }
 
-route('GET', '/api/v1/organizations', ({ db }) => sessionFor(db, currentUser(db)).memberships.map((m) => ({ ...m.organization, role: m.role })))
+route('GET', '/api/v1/orgs', ({ db }) => sessionFor(db, currentUser(db)).memberships.map((m) => ({ ...m.organization, role: m.role })))
 
-route('POST', '/api/v1/organizations', ({ db, body }) => {
+route('POST', '/api/v1/orgs', ({ db, body }) => {
   const u = currentUser(db)
   if (!u.email_verified) fail(403, 'email_unverified', 'Verify your email address before creating an organization')
   const org = createOrg(db, u, str(body, 'name', { min: 2, max: 100 }))
@@ -433,15 +451,14 @@ route('POST', '/api/v1/organizations', ({ db, body }) => {
   return org
 })
 
-route('GET', '/api/v1/organizations/:id', ({ db, params }) => requireOrg(db, params.id).org)
+route('GET', '/api/v1/orgs/:org', ({ db, params }) => requireOrg(db, params.org).org)
 
-route('PATCH', '/api/v1/organizations/:id', ({ db, params, body }) => {
-  const { org, user } = requireOrg(db, params.id, 'admin')
+route('PATCH', '/api/v1/orgs/:org', ({ db, params, body }) => {
+  const { org, user } = requireOrg(db, params.org, 'admin')
   if (body.name !== undefined) org.name = str(body, 'name', { min: 2, max: 100 })
   if (body.settings && typeof body.settings === 'object') {
     const s = body.settings as Partial<Organization['settings']>
     if (typeof s.require_email_verification === 'boolean') org.settings.require_email_verification = s.require_email_verification
-    if (typeof s.session_timeout_minutes === 'number') org.settings.session_timeout_minutes = Math.max(15, Math.min(43_200, Math.round(s.session_timeout_minutes)))
     if (Array.isArray(s.allowed_email_domains)) org.settings.allowed_email_domains = s.allowed_email_domains.map((x) => String(x).trim().toLowerCase()).filter(Boolean)
     if (s.default_member_role && ['viewer', 'member', 'admin'].includes(s.default_member_role)) org.settings.default_member_role = s.default_member_role
   }
@@ -449,8 +466,9 @@ route('PATCH', '/api/v1/organizations/:id', ({ db, params, body }) => {
   return org
 })
 
-route('DELETE', '/api/v1/organizations/:id', ({ db, params }) => {
-  const { org } = requireOrg(db, params.id, 'owner')
+route('DELETE', '/api/v1/orgs/:org', ({ db, params, body }) => {
+  const { org } = requireOrg(db, params.org, 'owner')
+  if (body.confirm !== org.slug) fail(422, 'validation_failed', `Type ${org.slug} to confirm`, { confirm: `Type ${org.slug} to confirm` })
   const projectIds = db.projects.filter((p) => p.organization_id === org.id).map((p) => p.id)
   const serviceIds = db.services.filter((s) => projectIds.includes(s.project_id)).map((s) => s.id)
   db.orgs = db.orgs.filter((o) => o.id !== org.id)
@@ -466,13 +484,13 @@ route('DELETE', '/api/v1/organizations/:id', ({ db, params }) => {
   return undefined
 })
 
-route('GET', '/api/v1/members', ({ db, query }) => {
-  const { org } = requireOrg(db, query.organization_id)
+route('GET', '/api/v1/orgs/:org/members', ({ db, params }) => {
+  const { org } = requireOrg(db, params.org)
   return db.members.filter((m) => m.organization_id === org.id).map((m) => memberOut(db, m))
 })
 
-route('PATCH', '/api/v1/members/:id', ({ db, params, body }) => {
-  const m = db.members.find((x) => x.id === params.id)
+route('PATCH', '/api/v1/orgs/:org/members/:user', ({ db, params, body }) => {
+  const m = db.members.find((x) => x.organization_id === params.org && x.user_id === params.user)
   const { user, role, org } = requireOrg(db, m?.organization_id, 'admin')
   const next = body.role as Role
   if (!['owner', 'admin', 'member', 'viewer'].includes(next)) fail(422, 'validation_failed', 'Unknown role')
@@ -484,8 +502,8 @@ route('PATCH', '/api/v1/members/:id', ({ db, params, body }) => {
   return memberOut(db, m!)
 })
 
-route('DELETE', '/api/v1/members/:id', ({ db, params }) => {
-  const m = db.members.find((x) => x.id === params.id)
+route('DELETE', '/api/v1/orgs/:org/members/:user', ({ db, params }) => {
+  const m = db.members.find((x) => x.organization_id === params.org && x.user_id === params.user)
   const self = currentUser(db)
   const { user, role, org } = requireOrg(db, m?.organization_id, m?.user_id === self.id ? 'viewer' : 'admin')
   if (m!.role === 'owner' && role !== 'owner') fail(403, 'forbidden', 'Only an owner can remove an owner')
@@ -496,13 +514,13 @@ route('DELETE', '/api/v1/members/:id', ({ db, params }) => {
   return undefined
 })
 
-route('GET', '/api/v1/invitations', ({ db, query }) => {
-  const { org } = requireOrg(db, query.organization_id, 'admin')
+route('GET', '/api/v1/orgs/:org/invitations', ({ db, params }) => {
+  const { org } = requireOrg(db, params.org, 'admin')
   return db.invitations.filter((i) => i.organization_id === org.id && i.status !== 'revoked' && i.status !== 'accepted').map(inviteOut)
 })
 
-route('POST', '/api/v1/invitations', ({ db, body }) => {
-  const { org, user, role } = requireOrg(db, String(body.organization_id ?? ''), 'admin')
+route('POST', '/api/v1/orgs/:org/invitations', ({ db, params, body }) => {
+  const { org, user, role } = requireOrg(db, params.org, 'admin')
   const e = email(body)
   const r = (body.role as Role) ?? org.settings.default_member_role
   if (!['admin', 'member', 'viewer', 'owner'].includes(r)) fail(422, 'validation_failed', 'Unknown role')
@@ -517,22 +535,22 @@ route('POST', '/api/v1/invitations', ({ db, body }) => {
   db.invitations.push(inv)
   sendMail(db, e, `${user.name} invited you to ${org.name} on ObserveFlow`, `/accept-invite?token=${token}`)
   audit(db, org.id, user, 'invitation.created', e)
-  return inviteOut(inv)
+  return { ...inviteOut(inv), link: null }
 })
 
-route('DELETE', '/api/v1/invitations/:id', ({ db, params }) => {
-  const inv = db.invitations.find((i) => i.id === params.id)
+route('DELETE', '/api/v1/orgs/:org/invitations/:id', ({ db, params }) => {
+  const inv = db.invitations.find((i) => i.id === params.id && i.organization_id === params.org)
   const { user, org } = requireOrg(db, inv?.organization_id, 'admin')
   inv!.status = 'revoked'
   audit(db, org.id, user, 'invitation.revoked', inv!.email)
   return undefined
 })
 
-route('GET', '/api/v1/invitations/lookup', ({ db, query }) => {
-  const inv = db.invitations.find((i) => i.token === query.token)
+route('GET', '/api/v1/invitations/:token', ({ db, params }) => {
+  const inv = db.invitations.find((i) => i.token === params.token)
   if (!inv || inv.status !== 'pending' || Date.parse(inv.expires_at) < Date.now()) fail(404, 'invalid_token', 'This invitation is invalid or has expired')
   const org = db.orgs.find((o) => o.id === inv!.organization_id)!
-  return { email: inv!.email, role: inv!.role, organization: { id: org.id, name: org.name }, invited_by: inv!.invited_by }
+  return { email: inv!.email, role: inv!.role, organization: { id: org.id, name: org.name }, invited_by: inv!.invited_by, expires_at: inv!.expires_at }
 })
 
 function acceptInvite(d: DB, inv: DB['invitations'][number], user: StoredUser) {
@@ -543,29 +561,29 @@ function acceptInvite(d: DB, inv: DB['invitations'][number], user: StoredUser) {
   audit(d, inv.organization_id, user, 'invitation.accepted', user.email)
 }
 
-route('POST', '/api/v1/invitations/accept', ({ db, body }) => {
+route('POST', '/api/v1/invitations/:token/accept', ({ db, params }) => {
   const user = currentUser(db)
-  const inv = db.invitations.find((i) => i.token === body.token && i.status === 'pending')
+  const inv = db.invitations.find((i) => i.token === params.token && i.status === 'pending')
   if (!inv || Date.parse(inv.expires_at) < Date.now()) fail(404, 'invalid_token', 'This invitation is invalid or has expired')
   if (inv!.email !== user.email) fail(403, 'wrong_account', `This invitation is for ${inv!.email}. Sign in with that account to accept it.`)
   acceptInvite(db, inv!, user)
   return sessionFor(db, user)
 })
 
-route('GET', '/api/v1/audit-logs', ({ db, query }) => {
-  const { org } = requireOrg(db, query.organization_id, 'admin')
+route('GET', '/api/v1/orgs/:org/audit-log', ({ db, params, query }) => {
+  const { org } = requireOrg(db, params.org, 'admin')
   return db.audit.filter((a) => a.organization_id === org.id).slice(0, limitOf(query, 100, 500))
 })
 
 // ------------------------------------------------------------------ projects & services
 
-route('GET', '/api/v1/projects', ({ db, query }) => {
-  const { org } = requireOrg(db, query.organization_id)
+route('GET', '/api/v1/orgs/:org/projects', ({ db, params }) => {
+  const { org } = requireOrg(db, params.org)
   return db.projects.filter((p) => p.organization_id === org.id).map((p) => projectOut(db, p))
 })
 
-route('POST', '/api/v1/projects', ({ db, body }) => {
-  const { org, user } = requireOrg(db, String(body.organization_id ?? ''), 'admin')
+route('POST', '/api/v1/orgs/:org/projects', ({ db, params, body }) => {
+  const { org, user } = requireOrg(db, params.org, 'admin')
   const name = str(body, 'name', { min: 2, max: 100 })
   let slug = slugify(name) || 'project'
   while (db.projects.some((p) => p.organization_id === org.id && p.slug === slug)) slug += '-' + randomHex(2)
@@ -575,18 +593,19 @@ route('POST', '/api/v1/projects', ({ db, body }) => {
   return projectOut(db, p)
 })
 
-route('GET', '/api/v1/projects/:id', ({ db, params }) => projectOut(db, requireProject(db, params.id).project))
+route('GET', '/api/v1/orgs/:org/projects/:project', ({ db, params }) => projectOut(db, requireProject(db, params.project).project))
 
-route('PATCH', '/api/v1/projects/:id', ({ db, params, body }) => {
-  const { project, user } = requireProject(db, params.id, 'admin')
+route('PATCH', '/api/v1/orgs/:org/projects/:project', ({ db, params, body }) => {
+  const { project, user } = requireProject(db, params.project, 'admin')
   if (body.name !== undefined) project.name = str(body, 'name', { min: 2, max: 100 })
   if (body.description !== undefined) project.description = str(body, 'description', { optional: true, max: 500 })
   audit(db, project.organization_id, user, 'project.updated', project.name)
   return projectOut(db, project)
 })
 
-route('DELETE', '/api/v1/projects/:id', ({ db, params }) => {
-  const { project, user } = requireProject(db, params.id, 'admin')
+route('DELETE', '/api/v1/orgs/:org/projects/:project', ({ db, params, body }) => {
+  const { project, user } = requireProject(db, params.project, 'admin')
+  if (body.confirm !== project.slug) fail(422, 'validation_failed', `Type ${project.slug} to confirm`, { confirm: `Type ${project.slug} to confirm` })
   const svcIds = db.services.filter((s) => s.project_id === project.id).map((s) => s.id)
   db.projects = db.projects.filter((p) => p.id !== project.id)
   db.services = db.services.filter((s) => s.project_id !== project.id)
@@ -597,13 +616,13 @@ route('DELETE', '/api/v1/projects/:id', ({ db, params }) => {
   return undefined
 })
 
-route('GET', '/api/v1/projects/:id/services', ({ db, params }) => {
-  const { project } = requireProject(db, params.id)
+route('GET', '/api/v1/orgs/:org/projects/:project/services', ({ db, params }) => {
+  const { project } = requireProject(db, params.project)
   return db.services.filter((s) => s.project_id === project.id).map((s) => serviceOut(db, s))
 })
 
-route('POST', '/api/v1/projects/:id/services', ({ db, params, body }) => {
-  const { project, user } = requireProject(db, params.id, 'admin')
+route('POST', '/api/v1/orgs/:org/projects/:project/services', ({ db, params, body }) => {
+  const { project, user } = requireProject(db, params.project, 'admin')
   const name = slugify(str(body, 'name', { min: 2, max: 100 }))
   if (!name) fail(422, 'validation_failed', 'Use letters, digits and dashes', { name: 'Invalid name' })
   if (db.services.some((s) => s.project_id === project.id && s.name === name)) fail(409, 'name_taken', `A service named ${name} already exists in this project`, { name: 'Already exists' })
@@ -626,10 +645,10 @@ route('POST', '/api/v1/projects/:id/services', ({ db, params, body }) => {
   return serviceOut(db, s)
 })
 
-route('GET', '/api/v1/services/:id', ({ db, params }) => serviceOut(db, requireService(db, params.id).service))
+route('GET', '/api/v1/orgs/:org/projects/:project/services/:service', ({ db, params }) => serviceOut(db, requireService(db, params.service).service))
 
-route('PATCH', '/api/v1/services/:id', ({ db, params, body }) => {
-  const { service, user } = requireService(db, params.id, 'admin')
+route('PATCH', '/api/v1/orgs/:org/projects/:project/services/:service', ({ db, params, body }) => {
+  const { service, user } = requireService(db, params.service, 'admin')
   if (body.description !== undefined) service.description = str(body, 'description', { optional: true, max: 300 })
   if (body.language !== undefined) {
     const language = (LANGUAGES.includes(body.language as Language) ? body.language : 'other') as Language
@@ -640,8 +659,8 @@ route('PATCH', '/api/v1/services/:id', ({ db, params, body }) => {
   return serviceOut(db, service)
 })
 
-route('DELETE', '/api/v1/services/:id', ({ db, params }) => {
-  const { service, user } = requireService(db, params.id, 'admin')
+route('DELETE', '/api/v1/orgs/:org/projects/:project/services/:service', ({ db, params }) => {
+  const { service, user } = requireService(db, params.service, 'admin')
   db.services = db.services.filter((s) => s.id !== service.id)
   db.environments = db.environments.filter((e) => e.service_id !== service.id)
   db.api_keys = db.api_keys.filter((k) => k.service_id !== service.id)
@@ -649,10 +668,10 @@ route('DELETE', '/api/v1/services/:id', ({ db, params }) => {
   return undefined
 })
 
-route('GET', '/api/v1/services/:id/environments', ({ db, params }) => db.environments.filter((e) => e.service_id === requireService(db, params.id).service.id))
+route('GET', '/api/v1/orgs/:org/projects/:project/services/:service/environments', ({ db, params }) => db.environments.filter((e) => e.service_id === requireService(db, params.service).service.id))
 
-route('POST', '/api/v1/services/:id/environments', ({ db, params, body }) => {
-  const { service, user } = requireService(db, params.id, 'admin')
+route('POST', '/api/v1/orgs/:org/projects/:project/services/:service/environments', ({ db, params, body }) => {
+  const { service, user } = requireService(db, params.service, 'admin')
   const name = slugify(str(body, 'name', { max: 40 }))
   if (!name) fail(422, 'validation_failed', 'Use letters, digits and dashes', { name: 'Invalid name' })
   if (db.environments.some((e) => e.service_id === service.id && e.name === name)) fail(409, 'name_taken', `${name} already exists`, { name: 'Already exists' })
@@ -662,8 +681,8 @@ route('POST', '/api/v1/services/:id/environments', ({ db, params, body }) => {
   return env
 })
 
-route('DELETE', '/api/v1/environments/:id', ({ db, params }) => {
-  const env = db.environments.find((e) => e.id === params.id)
+route('DELETE', '/api/v1/orgs/:org/projects/:project/services/:service/environments/:env', ({ db, params }) => {
+  const env = db.environments.find((e) => e.id === params.env)
   const { service, user } = requireService(db, env?.service_id, 'admin')
   if (db.api_keys.some((k) => k.environment_id === env!.id && !k.revoked_at)) fail(409, 'in_use', 'Revoke the active API keys for this environment first')
   db.environments = db.environments.filter((e) => e !== env)
@@ -694,18 +713,13 @@ async function mintKey(d: DB, service: StoredService, env: Environment, name: st
   return { api_key: keyOut(k), secret }
 }
 
-route('GET', '/api/v1/services/:id/api-keys', ({ db, params }) => {
-  const { service } = requireService(db, params.id)
-  return db.api_keys.filter((k) => k.service_id === service.id).map(keyOut)
+route('GET', '/api/v1/orgs/:org/projects/:project/api-keys', ({ db, params, query }) => {
+  const { project } = requireProject(db, params.project)
+  return db.api_keys.filter((k) => k.project_id === project.id && (!query.service || k.service_id === query.service)).map(keyOut)
 })
 
-route('GET', '/api/v1/projects/:id/api-keys', ({ db, params }) => {
-  const { project } = requireProject(db, params.id)
-  return db.api_keys.filter((k) => k.project_id === project.id).map(keyOut)
-})
-
-route('POST', '/api/v1/services/:id/api-keys', async ({ db, params, body }) => {
-  const { service, user } = requireService(db, params.id, 'admin')
+route('POST', '/api/v1/orgs/:org/projects/:project/services/:service/api-keys', async ({ db, params, body }) => {
+  const { service, user } = requireService(db, params.service, 'admin')
   const env = db.environments.find((e) => e.id === body.environment_id && e.service_id === service.id)
   if (!env) fail(422, 'validation_failed', 'Choose an environment', { environment_id: 'Required' })
   const kind = body.kind === 'public' ? 'public' : 'secret'
@@ -718,16 +732,16 @@ route('POST', '/api/v1/services/:id/api-keys', async ({ db, params, body }) => {
   return created
 })
 
-route('POST', '/api/v1/api-keys/:id/revoke', ({ db, params }) => {
-  const k = db.api_keys.find((x) => x.id === params.id)
+route('POST', '/api/v1/orgs/:org/projects/:project/api-keys/:key/revoke', ({ db, params }) => {
+  const k = db.api_keys.find((x) => x.id === params.key)
   const { user } = requireService(db, k?.service_id, 'admin')
   if (!k!.revoked_at) k!.revoked_at = now()
   audit(db, k!.organization_id, user, 'api_key.revoked', k!.name)
   return keyOut(k!)
 })
 
-route('POST', '/api/v1/api-keys/:id/rotate', async ({ db, params }) => {
-  const k = db.api_keys.find((x) => x.id === params.id)
+route('POST', '/api/v1/orgs/:org/projects/:project/api-keys/:key/rotate', async ({ db, params }) => {
+  const k = db.api_keys.find((x) => x.id === params.key)
   const { service, user } = requireService(db, k?.service_id, 'admin')
   if (k!.revoked_at) fail(409, 'revoked', 'This key is already revoked')
   const env = db.environments.find((e) => e.id === k!.environment_id)!
@@ -739,8 +753,8 @@ route('POST', '/api/v1/api-keys/:id/rotate', async ({ db, params }) => {
 })
 
 // Stand-ins for SDK traffic so the onboarding flow can be completed without an app.
-route('POST', '/api/v1/services/:id/test-event', ({ db, params, body }) => {
-  const { service } = requireService(db, params.id, 'member')
+route('POST', '/api/v1/orgs/:org/projects/:project/services/:service/test-event', ({ db, params, body }) => {
+  const { service } = requireService(db, params.service, 'member')
   const env = typeof body.environment === 'string' && body.environment ? body.environment : db.environments.find((e) => e.service_id === service.id)?.name ?? 'production'
   const ts = now()
   db.test_events.push(
@@ -751,8 +765,8 @@ route('POST', '/api/v1/services/:id/test-event', ({ db, params, body }) => {
   return { accepted: 2 }
 })
 
-route('POST', '/api/v1/services/:id/sample-traffic', ({ db, params, body }) => {
-  const { service } = requireService(db, params.id, 'admin')
+route('POST', '/api/v1/orgs/:org/projects/:project/services/:service/sample-traffic', ({ db, params, body }) => {
+  const { service } = requireService(db, params.service, 'admin')
   service.traffic_since = body.enabled ? (service.traffic_since ?? new Date(Date.now() - 6 * 3_600_000).toISOString()) : null
   return serviceOut(db, service)
 })
@@ -763,86 +777,81 @@ function sevs(q: Record<string, string>): LogSeverity[] {
   return list(q, 'severity').filter((s): s is LogSeverity => ['debug', 'info', 'warn', 'error', 'fatal'].includes(s))
 }
 
-route('GET', '/api/v1/logs', ({ db, query }) => {
-  requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/logs', ({ db, params, query }) => {
+  requireProject(db, params.project)
   const f = { ...filters(query), severities: sevs(query), q: query.q ?? '', trace_id: query.trace_id ?? '', span_id: query.span_id ?? '' }
-  return queryLogs(ctxFor(db, query.project_id), f, query.cursor || null, limitOf(query, 100))
+  return queryLogs(ctxFor(db, params.project), f, query.cursor || null, limitOf(query, 100))
 })
 
-route('GET', '/api/v1/logs/histogram', ({ db, query }) => {
-  requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/logs/histogram', ({ db, params, query }) => {
+  requireProject(db, params.project)
   const f = { ...filters(query), severities: sevs(query), q: '', trace_id: '', span_id: '' }
-  return logHistogram(ctxFor(db, query.project_id), f)
+  return logHistogram(ctxFor(db, params.project), f)
 })
 
-route('GET', '/api/v1/errors', ({ db, query }) => {
-  requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/errors', ({ db, params, query }) => {
+  requireProject(db, params.project)
   const sort = (['last_seen', 'first_seen', 'count'] as const).find((s) => s === query.sort) ?? 'last_seen'
   const f = { ...filters(query), status: list(query, 'status'), q: query.q ?? '', sort }
-  return queryIssues(ctxFor(db, query.project_id), f, Number(query.cursor) || 0, limitOf(query, 50))
+  return queryIssues(ctxFor(db, params.project), f, Number(query.cursor) || 0, limitOf(query, 50))
 })
 
-route('GET', '/api/v1/errors/:id', ({ db, params, query }) => {
-  requireProject(db, query.project_id)
-  return getIssue(ctxFor(db, query.project_id), params.id, filters(query)) ?? fail(404, 'not_found', 'Error not found')
+route('GET', '/api/v1/orgs/:org/projects/:project/errors/:issue', ({ db, params, query }) => {
+  requireProject(db, params.project)
+  return getIssue(ctxFor(db, params.project), params.issue, filters(query)) ?? fail(404, 'not_found', 'Error not found')
 })
 
-route('PATCH', '/api/v1/errors/:id', ({ db, params, body, query }) => {
-  const { user, project } = requireProject(db, query.project_id, 'member')
+route('PUT', '/api/v1/orgs/:org/projects/:project/issues/:fingerprint', ({ db, params, body }) => {
+  const { user, project } = requireProject(db, params.project, 'member')
   const ctx = ctxFor(db, project.id)
-  if (!issueExists(ctx, params.id)) fail(404, 'not_found', 'Error not found')
-  const st = (db.issue_state[params.id] ??= { status: 'unresolved', assignee_id: null })
-  if (body.status !== undefined) {
-    if (!['unresolved', 'resolved', 'ignored'].includes(String(body.status))) fail(422, 'validation_failed', 'Unknown status')
-    st.status = body.status as IssueStatus
-  }
-  if (body.assignee_id !== undefined) {
-    const id = body.assignee_id as string | null
-    if (id && !db.members.some((m) => m.organization_id === project.organization_id && m.user_id === id)) fail(422, 'validation_failed', 'Assignee must be a member of the organization')
-    st.assignee_id = id
-  }
-  audit(db, project.organization_id, user, 'error.updated', `${params.id.slice(0, 8)} → ${st.status}`)
-  return getIssue(ctxFor(db, project.id), params.id, filters(query))
+  if (!issueExists(ctx, params.fingerprint)) fail(404, 'not_found', 'Error not found')
+  if (!['unresolved', 'resolved', 'ignored'].includes(String(body.status))) fail(422, 'validation_failed', 'Unknown status', { status: 'choose unresolved, resolved or ignored' })
+  const assignee = (body.assignee_id as string | null | undefined) ?? null
+  if (assignee && !db.members.some((m) => m.organization_id === project.organization_id && m.user_id === assignee))
+    fail(422, 'validation_failed', 'Assignee must be a member of the organization', { assignee_id: 'not a member' })
+  db.issue_state[params.fingerprint] = { status: body.status as IssueStatus, assignee_id: assignee }
+  audit(db, project.organization_id, user, 'issue.updated', `${params.fingerprint.slice(0, 8)} → ${body.status}`)
+  return { fingerprint: params.fingerprint, status: body.status, assignee_id: assignee, updated_by: user.id, updated_at: now() }
 })
 
-route('GET', '/api/v1/errors/:id/events', ({ db, params, query }) => {
-  requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/errors/:issue/events', ({ db, params, query }) => {
+  requireProject(db, params.project)
   const f = { ...filters({ ...query, from: query.from || String(Date.now() - 7 * 86_400_000) }) }
-  return issueEvents(ctxFor(db, query.project_id), params.id, f, query.cursor || null, limitOf(query, 20, 100))
+  return issueEvents(ctxFor(db, params.project), params.issue, f, query.cursor || null, limitOf(query, 20, 100))
 })
 
-route('GET', '/api/v1/events/:id', ({ db, params, query }) => {
-  requireProject(db, query.project_id)
-  return getEvent(ctxFor(db, query.project_id), params.id) ?? fail(404, 'not_found', 'Event not found')
+route('GET', '/api/v1/orgs/:org/projects/:project/events/:event', ({ db, params }) => {
+  requireProject(db, params.project)
+  return getEvent(ctxFor(db, params.project), params.event) ?? fail(404, 'not_found', 'Event not found')
 })
 
-route('GET', '/api/v1/traces', ({ db, query }) => {
-  requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/traces', ({ db, params, query }) => {
+  requireProject(db, params.project)
   const status = query.status === 'error' || query.status === 'ok' ? query.status : ''
   const f = { ...filters(query), status: status as '' | 'ok' | 'error', min_duration: Number(query.min_duration) || 0, q: (query.q ?? '').trim() }
-  return queryTraces(ctxFor(db, query.project_id), f, query.cursor || null, limitOf(query, 50))
+  return queryTraces(ctxFor(db, params.project), f, query.cursor || null, limitOf(query, 50))
 })
 
-route('GET', '/api/v1/traces/:id', ({ db, params, query }) => {
-  requireProject(db, query.project_id)
-  return getTrace(ctxFor(db, query.project_id), params.id) ?? fail(404, 'not_found', 'Trace not found. It may be outside the retention period or belong to another project.')
+route('GET', '/api/v1/orgs/:org/projects/:project/traces/:trace', ({ db, params }) => {
+  requireProject(db, params.project)
+  return getTrace(ctxFor(db, params.project), params.trace) ?? fail(404, 'not_found', 'Trace not found. It may be outside the retention period or belong to another project.')
 })
 
-route('GET', '/api/v1/metrics', ({ db, query }) => {
-  requireProject(db, query.project_id)
-  return metrics(ctxFor(db, query.project_id), filters(query))
+route('GET', '/api/v1/orgs/:org/projects/:project/metrics', ({ db, params, query }) => {
+  requireProject(db, params.project)
+  return metrics(ctxFor(db, params.project), filters(query))
 })
 
-route('GET', '/api/v1/dashboard/overview', ({ db, query }) => {
-  const { project } = requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/overview', ({ db, params, query }) => {
+  const { project } = requireProject(db, params.project)
   const f = filters(query)
   const ctx = ctxFor(db, project.id)
   const rules = db.rules.filter((r) => r.project_id === project.id)
   return overview(ctx, f, alertHistory(ctx.model, rules, f.to - 7 * 86_400_000, f.to))
 })
 
-route('GET', '/api/v1/dashboard/usage', ({ db, query }): UsageResponse => {
-  const { org } = requireOrg(db, query.organization_id)
+route('GET', '/api/v1/orgs/:org/usage', ({ db, params, query }): UsageResponse => {
+  const { org } = requireOrg(db, params.org)
   const days = Math.min(31, Math.max(1, Number(query.days) || 14))
   const today = new Date()
   today.setHours(0, 0, 0, 0)
@@ -895,21 +904,21 @@ function ruleInput(d: DB, body: Record<string, unknown>, projectId: string, orgI
   }
 }
 
-route('GET', '/api/v1/alerts/rules', ({ db, query }) => {
-  const { project } = requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/alert-rules', ({ db, params }) => {
+  const { project } = requireProject(db, params.project)
   return db.rules.filter((r) => r.project_id === project.id).map((r) => ruleOut(db, r))
 })
 
-route('POST', '/api/v1/alerts/rules', ({ db, body }) => {
-  const { project, user } = requireProject(db, String(body.project_id ?? ''), 'member')
+route('POST', '/api/v1/orgs/:org/projects/:project/alert-rules', ({ db, params, body }) => {
+  const { project, user } = requireProject(db, params.project, 'member')
   const r: AlertRule = { id: randomId(), project_id: project.id, created_at: now(), state: 'ok', ...ruleInput(db, body, project.id, project.organization_id) }
   db.rules.push(r)
   audit(db, project.organization_id, user, 'alert_rule.created', r.name)
   return ruleOut(db, r)
 })
 
-route('PATCH', '/api/v1/alerts/rules/:id', ({ db, params, body }) => {
-  const r = db.rules.find((x) => x.id === params.id)
+route('PATCH', '/api/v1/orgs/:org/projects/:project/alert-rules/:rule', ({ db, params, body }) => {
+  const r = db.rules.find((x) => x.id === params.rule)
   const { project, user } = requireProject(db, r?.project_id, 'member')
   if (Object.keys(body).length === 1 && typeof body.enabled === 'boolean') r!.enabled = body.enabled
   else Object.assign(r!, ruleInput(db, { ...r, ...body }, project.id, project.organization_id))
@@ -917,27 +926,27 @@ route('PATCH', '/api/v1/alerts/rules/:id', ({ db, params, body }) => {
   return ruleOut(db, r!)
 })
 
-route('DELETE', '/api/v1/alerts/rules/:id', ({ db, params }) => {
-  const r = db.rules.find((x) => x.id === params.id)
+route('DELETE', '/api/v1/orgs/:org/projects/:project/alert-rules/:rule', ({ db, params }) => {
+  const r = db.rules.find((x) => x.id === params.rule)
   const { project, user } = requireProject(db, r?.project_id, 'member')
   db.rules = db.rules.filter((x) => x !== r)
   audit(db, project.organization_id, user, 'alert_rule.deleted', r!.name)
   return undefined
 })
 
-route('GET', '/api/v1/alerts/history', ({ db, query }) => {
-  const { project } = requireProject(db, query.project_id)
+route('GET', '/api/v1/orgs/:org/projects/:project/alerts/history', ({ db, params, query }) => {
+  const { project } = requireProject(db, params.project)
   const f = filters(query)
   return alertHistory(modelFor(db, project.id), db.rules.filter((r) => r.project_id === project.id), f.from, f.to)
 })
 
-route('GET', '/api/v1/alerts/destinations', ({ db, query }) => {
-  const { org } = requireOrg(db, query.organization_id)
+route('GET', '/api/v1/orgs/:org/destinations', ({ db, params }) => {
+  const { org } = requireOrg(db, params.org)
   return db.destinations.filter((d) => d.organization_id === org.id)
 })
 
-route('POST', '/api/v1/alerts/destinations', ({ db, body }) => {
-  const { org, user } = requireOrg(db, String(body.organization_id ?? ''), 'admin')
+route('POST', '/api/v1/orgs/:org/destinations', ({ db, params, body }) => {
+  const { org, user } = requireOrg(db, params.org, 'admin')
   const type = body.type as DestinationType
   if (!['email', 'slack', 'webhook', 'pagerduty'].includes(type)) fail(422, 'validation_failed', 'Choose a destination type', { type: 'Required' })
   const target = str(body, 'target', { max: 500 })
@@ -949,8 +958,8 @@ route('POST', '/api/v1/alerts/destinations', ({ db, body }) => {
   return dest
 })
 
-route('DELETE', '/api/v1/alerts/destinations/:id', ({ db, params }) => {
-  const dest = db.destinations.find((x) => x.id === params.id)
+route('DELETE', '/api/v1/orgs/:org/destinations/:id', ({ db, params }) => {
+  const dest = db.destinations.find((x) => x.id === params.id && x.organization_id === params.org)
   const { org, user } = requireOrg(db, dest?.organization_id, 'admin')
   db.destinations = db.destinations.filter((x) => x !== dest)
   for (const r of db.rules) r.destination_ids = r.destination_ids.filter((id) => id !== dest!.id)
@@ -958,8 +967,8 @@ route('DELETE', '/api/v1/alerts/destinations/:id', ({ db, params }) => {
   return undefined
 })
 
-route('POST', '/api/v1/alerts/destinations/:id/test', ({ db, params }) => {
-  const dest = db.destinations.find((x) => x.id === params.id)
+route('POST', '/api/v1/orgs/:org/destinations/:id/test', ({ db, params }) => {
+  const dest = db.destinations.find((x) => x.id === params.id && x.organization_id === params.org)
   requireOrg(db, dest?.organization_id, 'member')
   if (dest!.type === 'email') sendMail(db, dest!.target, '[ObserveFlow] Test notification', '/alerts')
   return { delivered: true }
@@ -979,6 +988,20 @@ function normalizeQuery(q?: Query): Record<string, string> {
   return out
 }
 
+/** The URL's nesting must be real: the project in the org, the service in the project, and so on. */
+function checkNesting(d: DB, params: Params) {
+  const p = params.project ? d.projects.find((x) => x.id === params.project) : undefined
+  if (params.project && (!p || p.organization_id !== params.org)) fail(404, 'not_found', 'Project not found')
+  const svc = params.service ? d.services.find((x) => x.id === params.service) : undefined
+  if (params.service && (!svc || svc.project_id !== params.project)) fail(404, 'not_found', 'Service not found')
+  const env = params.env ? d.environments.find((x) => x.id === params.env) : undefined
+  if (params.env && (!env || env.service_id !== params.service)) fail(404, 'not_found', 'Environment not found')
+  const key = params.key ? d.api_keys.find((x) => x.id === params.key) : undefined
+  if (params.key && (!key || key.project_id !== params.project)) fail(404, 'not_found', 'API key not found')
+  const rule = params.rule ? d.rules.find((x) => x.id === params.rule) : undefined
+  if (params.rule && (!rule || rule.project_id !== params.project)) fail(404, 'not_found', 'Alert rule not found')
+}
+
 export async function mockTransport(method: string, path: string, opts: RequestOptions): Promise<unknown> {
   const [pathname, search] = path.split('?')
   const query = { ...Object.fromEntries(new URLSearchParams(search ?? '')), ...normalizeQuery(opts.query) }
@@ -993,9 +1016,13 @@ export async function mockTransport(method: string, path: string, opts: RequestO
     r.keys.forEach((k, i) => (params[k] = decodeURIComponent(m[i + 1])))
     const d = db()
     const body = (opts.body ?? {}) as Record<string, unknown>
+    checkNesting(d, params)
     const result = await r.handler({ params, query, body, db: d })
     if (MUTATING.has(method)) saveDB()
-    return result === undefined ? undefined : structuredClone(result)
+    if (result === undefined) return undefined
+    // Lists come wrapped, as the real API returns them (dev helpers excepted).
+    const wrapped = Array.isArray(result) && !pathname.startsWith('/api/v1/dev/') ? { items: result } : result
+    return structuredClone(wrapped)
   }
   throw new ApiError(404, 'not_found', `No route for ${method} ${pathname}`)
 }

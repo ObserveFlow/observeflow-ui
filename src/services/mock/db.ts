@@ -23,7 +23,8 @@ export type StoredService = Omit<Service, 'environments' | 'last_seen_at'> & {
   /** When set, synthetic traffic is generated for this service from this time. */
   traffic_since: string | null
 }
-export type StoredApiKey = ApiKey & { hash: string }
+// service (a name) and legacy are derived when keys are returned.
+export type StoredApiKey = Omit<ApiKey, 'service' | 'legacy'> & { hash: string; legacy?: boolean }
 export type StoredInvitation = Invitation & { token: string }
 
 export interface Token {

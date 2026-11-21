@@ -15,7 +15,7 @@ export function CreateServiceDialog({ open, onOpenChange }: { open: boolean; onO
   const [value, setValue] = useState(emptyService)
   const qc = useQueryClient()
   const navigate = useNavigate()
-  const submit = useSubmit((v: typeof value) => serviceApi.create(project.id, v))
+  const submit = useSubmit((v: typeof value) => serviceApi.create(project.organization_id, project.id, v))
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent

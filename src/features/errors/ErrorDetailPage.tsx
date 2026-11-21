@@ -28,11 +28,11 @@ export default function ErrorDetailPage() {
   const qc = useQueryClient()
   const toast = useToast()
   const members = useMembers(org.id)
-  const scope = { project_id: project.id, from: range.from, to: range.to }
+  const scope = { org_id: project.organization_id, project_id: project.id, from: range.from, to: range.to }
   const issue = useQuery({ queryKey: ['issue', issueId, range.from, range.to], queryFn: () => telemetryApi.issue(issueId, scope), placeholderData: keepPreviousData })
   const events = useInfiniteQuery({
     queryKey: ['issue-events', issueId],
-    queryFn: ({ pageParam }) => telemetryApi.issueEvents(issueId, { project_id: project.id, cursor: pageParam, limit: 20 }),
+    queryFn: ({ pageParam }) => telemetryApi.issueEvents(issueId, { org_id: project.organization_id, project_id: project.id, cursor: pageParam, limit: 20 }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
@@ -40,9 +40,14 @@ export default function ErrorDetailPage() {
   const all = useMemo(() => events.data?.pages.flatMap((pg) => pg.items) ?? [], [events.data])
   const ev = all[index]
   const update = useMutation({
-    mutationFn: (body: { status?: IssueStatus; assignee_id?: string | null }) => telemetryApi.updateIssue(issueId, project.id, body),
-    onSuccess: (data) => {
-      qc.setQueryData(['issue', issueId, range.from, range.to], data)
+    // The API sets status and assignee together; keep whichever is unchanged.
+    mutationFn: (body: { status?: IssueStatus; assignee_id?: string | null }) =>
+      telemetryApi.setIssueState({ org_id: project.organization_id, project_id: project.id }, issueId, {
+        status: body.status ?? issue.data!.status,
+        assignee_id: body.assignee_id !== undefined ? body.assignee_id : (issue.data!.assignee?.id ?? null),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['issue', issueId] })
       qc.invalidateQueries({ queryKey: ['issues', project.id] })
     },
     onError: (e) => toast.error(errorMessage(e)),

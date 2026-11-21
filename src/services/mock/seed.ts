@@ -49,7 +49,6 @@ export function demoInstall(now = Date.now()): DB {
     created_at: iso(120 * DAY),
     settings: {
       require_email_verification: true,
-      session_timeout_minutes: 720,
       allowed_email_domains: [],
       default_member_role: 'member',
     },

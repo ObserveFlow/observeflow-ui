@@ -48,7 +48,6 @@ export type Role = 'owner' | 'admin' | 'member' | 'viewer'
 
 export interface OrganizationSettings {
   require_email_verification: boolean
-  session_timeout_minutes: number
   allowed_email_domains: string[]
   default_member_role: Role
 }
@@ -78,6 +77,27 @@ export interface Invitation {
   invited_by: string
   created_at: string
   expires_at: string
+}
+
+/** A created invitation. link is set when the email was not delivered. */
+export type CreatedInvitation = Invitation & { link: string | null }
+
+export interface InvitationInfo {
+  email: string
+  role: Role
+  organization: { id: ID; name: string }
+  invited_by: string
+  expires_at: string
+}
+
+/** One of the signed-in user's sessions (a browser or device). */
+export interface SessionInfo {
+  id: string
+  created_at: string
+  last_seen_at: string
+  ip: string
+  user_agent: string
+  current: boolean
 }
 
 export interface AuditEntry {
@@ -141,6 +161,7 @@ export interface ApiKey {
   service_id: ID
   environment_id: ID
   environment: string
+  service: string
   name: string
   kind: ApiKeyKind
   /** First characters of the key, safe to display. */
@@ -150,6 +171,8 @@ export interface ApiKey {
   created_at: string
   last_used_at: string | null
   revoked_at: string | null
+  /** Imported from a v1 config file; rotate it into a service's key. */
+  legacy: boolean
 }
 
 export interface CreatedApiKey {
@@ -355,6 +378,19 @@ export interface AlertEvent {
   value: string
   triggered_at: string
   resolved_at: string | null
+}
+
+export interface IssueState {
+  fingerprint: string
+  status: IssueStatus
+  assignee_id: ID | null
+  updated_by: ID
+  updated_at: string | null
+}
+
+/** How every list endpoint wraps its results. */
+export interface ItemList<T> {
+  items: T[]
 }
 
 // ---------- Pagination ----------

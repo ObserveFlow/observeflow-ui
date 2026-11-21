@@ -35,7 +35,7 @@ export default function TracesPage() {
   const theme = useThemeVersion()
   const traces = useInfiniteQuery({
     queryKey: ['traces', project.id, range.from, range.to, svc, envs, status, minDur, q],
-    queryFn: ({ pageParam }) => telemetryApi.traces({ project_id: project.id, from: range.from, to: range.to, service_id: svc, environment: envs, status, min_duration: minDur, q, cursor: pageParam, limit: 50 }),
+    queryFn: ({ pageParam }) => telemetryApi.traces({ org_id: project.organization_id, project_id: project.id, from: range.from, to: range.to, service_id: svc, environment: envs, status, min_duration: minDur, q, cursor: pageParam, limit: 50 }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     placeholderData: keepPreviousData,

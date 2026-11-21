@@ -38,7 +38,7 @@ export default function ErrorsPage() {
   const query = useQuery({
     queryKey: ['issues', project.id, range.from, range.to, effectiveStatus, svc, envs, q, sort, page],
     queryFn: () =>
-      telemetryApi.issues({ project_id: project.id, from: range.from, to: range.to, status: effectiveStatus, service_id: svc, environment: envs, q, sort, cursor: Number(page) * PAGE, limit: PAGE }),
+      telemetryApi.issues({ org_id: project.organization_id, project_id: project.id, from: range.from, to: range.to, status: effectiveStatus, service_id: svc, environment: envs, q, sort, cursor: Number(page) * PAGE, limit: PAGE }),
     placeholderData: keepPreviousData,
   })
   const columns = useMemo(

@@ -11,7 +11,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog'
 import { RoleBadge } from '@/components/ui/domain'
 import { Field } from '@/components/ui/field'
 import { Input, NativeSelect } from '@/components/ui/input'
-import { Avatar, Callout, PageHeader } from '@/components/ui/misc'
+import { Avatar, Callout, CopyButton, PageHeader } from '@/components/ui/misc'
 import { useToast } from '@/components/ui/toast'
 import { DataTable, columnHelper } from '@/components/tables/DataTable'
 import { useAuth } from '@/features/auth/AuthProvider'
@@ -43,7 +43,7 @@ export default function MembersPage() {
 
   const changeRole = async (m: Member, r: Role) => {
     try {
-      await orgApi.updateMember(m.id, r)
+      await orgApi.updateMember(org.id, m.user.id, r)
       await qc.invalidateQueries({ queryKey: orgKeys.members(org.id) })
       if (m.user.id === session?.user.id) await refresh()
       toast.success(`${m.user.name} is now ${r}`)
@@ -97,7 +97,7 @@ export default function MembersPage() {
               confirmLabel={self ? 'Leave organization' : 'Remove member'}
               onConfirm={async () => {
                 try {
-                  await orgApi.removeMember(m.id)
+                  await orgApi.removeMember(org.id, m.user.id)
                   if (self) {
                     await refresh()
                     navigate('/')
@@ -132,7 +132,7 @@ export default function MembersPage() {
                   <span className="flex-1 font-medium">{i.email}</span>
                   <RoleBadge role={i.role} />
                   {i.status === 'expired' ? <Badge tone="warning">Expired</Badge> : <span className="text-xs text-fg-muted">invited by {i.invited_by} {timeAgo(i.created_at)}</span>}
-                  <Button size="icon-sm" variant="ghost" aria-label={`Revoke invitation for ${i.email}`} onClick={async () => { await orgApi.revokeInvite(i.id); await qc.invalidateQueries({ queryKey: orgKeys.invitations(org.id) }) }}>
+                  <Button size="icon-sm" variant="ghost" aria-label={`Revoke invitation for ${i.email}`} onClick={async () => { await orgApi.revokeInvite(org.id, i.id); await qc.invalidateQueries({ queryKey: orgKeys.invitations(org.id) }) }}>
                     <Trash2 />
                   </Button>
                 </li>
@@ -165,24 +165,51 @@ function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o:
   const toast = useToast()
   const [email, setEmail] = useState('')
   const [r, setR] = useState<Role>(org.settings.default_member_role)
-  const submit = useSubmit(() => orgApi.invite({ organization_id: org.id, email, role: r }))
+  const submit = useSubmit(() => orgApi.invite(org.id, { email, role: r }))
+  // Set when the server could not email the invitation: share the link by hand.
+  const [link, setLink] = useState<{ email: string; url: string } | null>(null)
+  const close = (o: boolean) => {
+    if (!o) setLink(null)
+    onOpenChange(o)
+  }
+  if (link) {
+    return (
+      <Dialog open={open} onOpenChange={close}>
+        <DialogContent
+          title="Share the invitation link"
+          description={<>Email delivery is not configured, so no email was sent to <b>{link.email}</b>. Send them this link; it works once and expires in 7 days.</>}
+          footer={<Button variant="primary" onClick={() => close(false)}>Done</Button>}
+        >
+          <div className="flex items-center gap-2 rounded-md border border-border bg-surface-2 p-2">
+            <code className="min-w-0 flex-1 truncate text-xs" data-testid="invite-link">{link.url}</code>
+            <CopyButton value={link.url} label="Copy link" />
+          </div>
+        </DialogContent>
+      </Dialog>
+    )
+  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={close}>
       <DialogContent
         title={`Invite to ${org.name}`}
         description="They'll get an email with a link to join."
         footer={
           <>
-            <Button onClick={() => onOpenChange(false)}>Cancel</Button>
+            <Button onClick={() => close(false)}>Cancel</Button>
             <Button
               variant="primary"
               loading={submit.busy}
               onClick={async () => {
-                if ((await submit.run()).ok) {
-                  toast.success(`Invitation sent to ${email}`)
-                  setEmail('')
-                  onOpenChange(false)
+                const res = await submit.run()
+                if (res.ok) {
                   qc.invalidateQueries({ queryKey: orgKeys.invitations(org.id) })
+                  setEmail('')
+                  if (res.value.link) {
+                    setLink({ email, url: res.value.link })
+                  } else {
+                    toast.success(`Invitation sent to ${email}`)
+                    onOpenChange(false)
+                  }
                 }
               }}
             >
