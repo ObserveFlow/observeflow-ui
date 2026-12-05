@@ -8,8 +8,8 @@ the OpenAPI 3.1 document that the server generates from its Go view types:
   `x-min-role`.
 - The design behind it: [`observeflow-server/docs/management_api.md`](../../observeflow-server/docs/management_api.md).
 
-This page covers how the UI stays in step with that document. It also records
-the parts the document does not describe yet: the telemetry query bodies.
+This page covers how the UI stays in step with that document, and the
+telemetry query parameters, which the document does not describe.
 
 ## Keeping the UI in step
 
@@ -51,12 +51,39 @@ The UI keeps hand-written types on purpose. They are narrower than the generated
 | Delete the organization; grant or remove `owner` | owner |
 | Installation settings (`PATCH /system/settings`) | owner of any organization |
 
-## Telemetry queries (not stored yet)
+## Telemetry queries
 
-These routes exist on the server and check access, then return
-`501 not_implemented` until the telemetry query store lands. The mock backend
-implements them, and its behaviour is the reference. All of them sit under
-`/orgs/{org}/projects/{project}` and take `from` and `to`.
+These routes sit under `/orgs/{org}/projects/{project}` and take `from` and
+`to` (default: the last 24 hours). `service_id`, `environment`, `severity` and
+`status` can be comma-separated or repeated. Response bodies are in
+`openapi.json` and are checked by `contract.ts`.
+
+On the server:
+
+- Every event is a log line. Errors are the events with an error type or error
+  severity. They are grouped into issues by a fingerprint, and an issue's `id`
+  is that fingerprint.
+- Severities map as `info`, `warn` and `error`. The SDK does not send `debug`
+  or `fatal`, so filtering by those finds nothing.
+- Traces and metrics arrive over OTLP. Requests are server and consumer spans
+  plus root spans. They drive the metrics page's request rate, error rate and
+  latency, and the overview's `requests`, `error_rate`, `avg_response_ms` and
+  `requests_series`. `traces` counts root spans.
+- A service's health follows the mock's rule when it has requests (`critical`
+  above 5% errors, `degraded` above 2% or with a p95 over 1500 ms). Without
+  requests it is `degraded` once errors were reported, `healthy` with other
+  events, and `no_data` otherwise.
+- Metrics: `cpu` is a percentage of one core, `memory` is MB, and custom metrics
+  are counters per interval, gauge averages, or histogram means
+  (`unit` ends in "(mean)").
+- `trace_id` and `span_id` are set on logs and events reported inside a span
+  (the Go SDK reads them from a `context.Context`). `Trace.errors` lists the
+  error events of a trace.
+- Alert history lists the incidents the server's alert evaluator recorded:
+  the times a rule fired, and notified its destinations. A rule's `state` is
+  `firing` while it has an open incident. With the evaluator off
+  (`alerts.evaluate: false`), history is computed from telemetry when
+  requested instead.
 
 | Method | Path | Extra query | Returns |
 |---|---|---|---|
@@ -78,11 +105,11 @@ The UI relies on correlation through `ErrorEvent.trace_id`/`span_id`, `LogEntry.
 
 ## Mock-only endpoints
 
-The server does not have these routes.
+The server does not have these routes. (`POST …/services/{service}/test-event`
+was mock-only. The server now stores a real test log line and error.)
 
 | Path | Purpose |
 |---|---|
-| `POST …/services/{service}/test-event` | Stands in for SDK traffic during onboarding. |
 | `POST …/services/{service}/sample-traffic` | Turns synthetic traffic on for a service. |
 | `GET /dev/mail` | Emails that would have been sent, shown on the sign-in pages. |
 | `POST /dev/reset` | Resets to the demo data or to an empty install. |

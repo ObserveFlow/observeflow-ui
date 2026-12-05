@@ -21,6 +21,17 @@ export interface APIKey {
   service_id: string
 }
 
+export interface AlertEvent {
+  id: string
+  resolved_at: string | null
+  rule_id: string
+  rule_name: string
+  severity: string
+  state: string
+  triggered_at: string
+  value: string
+}
+
 export interface AlertRule {
   created_at: string
   destination_ids: string[]
@@ -73,6 +84,12 @@ export interface CreatedInvitation {
   status: string
 }
 
+export interface CustomMetric {
+  name: string
+  series: Series[]
+  unit: string
+}
+
 export interface Destination {
   created_at: string
   id: string
@@ -103,10 +120,37 @@ export interface ErrorBody {
   error: ErrorDetail
 }
 
+export interface ErrorCause {
+  error_type: string
+  message: string
+  stack: StackFrame[]
+}
+
 export interface ErrorDetail {
   code: string
   fields?: Record<string, string>
   message: string
+}
+
+export interface ErrorEvent {
+  app_version: string
+  attributes: Record<string, unknown>
+  causes: ErrorCause[]
+  environment: string
+  error_type: string
+  hostname: string
+  id: string
+  issue_id: string
+  message: string
+  sdk_name: string
+  sdk_version: string
+  service: string
+  service_id: string
+  span_id: string | null
+  stack: StackFrame[]
+  timestamp: string
+  trace_id: string | null
+  unhandled: boolean
 }
 
 export interface Integration {
@@ -138,6 +182,24 @@ export interface InvitationInfo {
 export interface InvitationRequest {
   email: string
   role?: string
+}
+
+export interface Issue {
+  assignee: UserRef | null
+  count: number
+  culprit: string
+  environments: string[]
+  error_type: string
+  first_seen: string
+  id: string
+  last_seen: string
+  message: string
+  project_id: string
+  services: ServiceRef[]
+  status: string
+  total_count: number
+  trend: number[]
+  unhandled: boolean
 }
 
 export interface IssueRequest {
@@ -204,6 +266,24 @@ export interface ListSessionInfo {
   items: SessionInfo[]
 }
 
+export interface LogEntry {
+  attributes: Record<string, unknown>
+  environment: string
+  id: string
+  message: string
+  service: string
+  service_id: string
+  severity: string
+  span_id: string | null
+  timestamp: string
+  trace_id: string | null
+}
+
+export interface LogHistogram {
+  bucket_ms: number
+  series: Series[]
+}
+
 export interface LoginRequest {
   email: string
   password: string
@@ -220,6 +300,16 @@ export interface Member {
 export interface Membership {
   organization: Organization
   role: string
+}
+
+export interface MetricsResponse {
+  bucket_ms: number
+  cpu: Series[]
+  custom: CustomMetric[]
+  error_rate: Series[]
+  latency: Series[]
+  memory: Series[]
+  request_rate: Series[]
 }
 
 export interface NameRequest {
@@ -263,6 +353,50 @@ export interface OrganizationWithRole {
   role: string
   settings: OrgSettings
   slug: string
+}
+
+export interface OverviewResponse {
+  bucket_ms: number
+  errors_series: Series[]
+  previous: OverviewTotals
+  recent_alerts: AlertEvent[]
+  recent_critical_errors: Issue[]
+  requests_series: Series[]
+  service_health: ServiceHealth[]
+  totals: OverviewTotals
+}
+
+export interface OverviewTotals {
+  avg_response_ms: number
+  error_rate: number
+  errors: number
+  logs: number
+  requests: number
+  traces: number
+}
+
+export interface PageErrorEvent {
+  items: ErrorEvent[]
+  next_cursor: string | null
+  total: number
+}
+
+export interface PageIssue {
+  items: Issue[]
+  next_cursor: string | null
+  total: number
+}
+
+export interface PageLogEntry {
+  items: LogEntry[]
+  next_cursor: string | null
+  total: number
+}
+
+export interface PageTraceSummary {
+  items: TraceSummary[]
+  next_cursor: string | null
+  total: number
 }
 
 export interface PasswordRequest {
@@ -316,6 +450,11 @@ export interface RuleRequest {
   window_minutes?: number | null
 }
 
+export interface Series {
+  name: string
+  points: Array<[number, number]>
+}
+
 export interface Service {
   created_at: string
   description: string
@@ -327,6 +466,22 @@ export interface Service {
   organization_id: string
   project_id: string
   slug: string
+}
+
+export interface ServiceHealth {
+  error_rate: number
+  language: string
+  last_seen_at: string | null
+  p95_ms: number
+  request_count: number
+  service: string
+  service_id: string
+  status: string
+}
+
+export interface ServiceRef {
+  id: string
+  name: string
 }
 
 export interface ServiceRequest {
@@ -371,6 +526,29 @@ export interface SignupRequest {
   password: string
 }
 
+export interface Span {
+  attributes: Record<string, unknown>
+  duration_ms: number
+  environment: string
+  kind: string
+  name: string
+  parent_span_id: string | null
+  service: string
+  service_id: string
+  span_id: string
+  start: number
+  status: string
+  status_message: string
+  trace_id: string
+}
+
+export interface StackFrame {
+  file: string
+  function: string
+  in_project: boolean
+  line: number
+}
+
 export interface SystemRequest {
   public_signup: boolean
 }
@@ -383,14 +561,74 @@ export interface SystemStatus {
   version: string
 }
 
+export interface TestEventRequest {
+  environment?: string
+}
+
+export interface TestEventResult {
+  accepted: number
+}
+
 export interface TokenRequest {
   token: string
+}
+
+export interface Trace {
+  errors: TraceError[]
+  spans: Span[]
+  trace_id: string
+}
+
+export interface TraceError {
+  error_type: string
+  event_id: string
+  issue_id: string
+  message: string
+  span_id: string | null
+}
+
+export interface TraceSummary {
+  duration_ms: number
+  environment: string
+  error_count: number
+  root_name: string
+  root_service: string
+  services: string[]
+  span_count: number
+  start: string
+  trace_id: string
+}
+
+export interface UsageDay {
+  date: string
+  errors: number
+  logs: number
+  metrics: number
+  spans: number
+}
+
+export interface UsageResponse {
+  days: UsageDay[]
+  totals: UsageTotals
+}
+
+export interface UsageTotals {
+  errors: number
+  logs: number
+  metrics: number
+  spans: number
 }
 
 export interface User {
   created_at: string
   email: string
   email_verified: boolean
+  id: string
+  name: string
+}
+
+export interface UserRef {
+  email: string
   id: string
   name: string
 }
@@ -450,6 +688,7 @@ export const operations = [
   { method: 'DELETE', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}/environments/{env}', operationId: 'deleteOrgsByOrgProjectsByProjectServicesByServiceEnvironmentsByEnv', minRole: 'admin' },
   { method: 'GET', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}/environments', operationId: 'getOrgsByOrgProjectsByProjectServicesByServiceEnvironments', minRole: 'viewer' },
   { method: 'POST', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}/environments', operationId: 'postOrgsByOrgProjectsByProjectServicesByServiceEnvironments', minRole: 'admin' },
+  { method: 'POST', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}/test-event', operationId: 'postOrgsByOrgProjectsByProjectServicesByServiceTestEvent', minRole: 'member' },
   { method: 'DELETE', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}', operationId: 'deleteOrgsByOrgProjectsByProjectServicesByService', minRole: 'admin' },
   { method: 'GET', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}', operationId: 'getOrgsByOrgProjectsByProjectServicesByService', minRole: 'viewer' },
   { method: 'PATCH', path: '/api/v1/orgs/{org}/projects/{project}/services/{service}', operationId: 'patchOrgsByOrgProjectsByProjectServicesByService', minRole: 'admin' },

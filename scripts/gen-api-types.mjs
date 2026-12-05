@@ -2,7 +2,8 @@
 // Generates src/services/generated/api.ts from observeflow-server's OpenAPI
 // document. The server builds that document by reflection from its Go view
 // types, so it only uses a small part of JSON Schema: type (possibly with
-// "null"), $ref, items, properties/required, additionalProperties and oneOf.
+// "null"), $ref, items (with minItems/maxItems for fixed-length arrays, which
+// become tuples), properties/required, additionalProperties and oneOf.
 // Anything else fails loudly rather than generating a wrong type.
 //
 //   node scripts/gen-api-types.mjs [path/to/openapi.json]
@@ -19,7 +20,7 @@ const output = resolve(root, 'src/services/generated/api.ts')
 
 const doc = JSON.parse(readFileSync(input, 'utf8'))
 const schemas = doc.components?.schemas ?? {}
-const KNOWN = new Set(['type', '$ref', 'items', 'properties', 'required', 'additionalProperties', 'oneOf', 'format', 'description', 'enum'])
+const KNOWN = new Set(['type', '$ref', 'items', 'minItems', 'maxItems', 'properties', 'required', 'additionalProperties', 'oneOf', 'format', 'description', 'enum'])
 
 const ident = (name) => {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`schema name ${name} is not a TypeScript identifier`)
@@ -54,6 +55,10 @@ function base(t, s, indent, where) {
       return 'null'
     case 'array': {
       const inner = tsType(s.items ?? {}, indent, `${where}[]`)
+      if (s.minItems !== undefined || s.maxItems !== undefined) {
+        if (s.minItems !== s.maxItems || !Number.isInteger(s.minItems)) throw new Error(`${where}: only fixed-length arrays are supported`)
+        return `[${Array(s.minItems).fill(inner).join(', ')}]`
+      }
       return /[ |]/.test(inner) ? `Array<${inner}>` : `${inner}[]`
     }
     case 'object':

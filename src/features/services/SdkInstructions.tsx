@@ -22,6 +22,7 @@ export function SdkInstructions({ language, service, environment, apiKey, public
       <TabsList>
         {language !== 'other' && <TabsTrigger value="sdk">{SDK_LABEL[language]}</TabsTrigger>}
         <TabsTrigger value="http">HTTP / JSON</TabsTrigger>
+        <TabsTrigger value="otel">Traces &amp; metrics</TabsTrigger>
       </TabsList>
       {language !== 'other' && (
         <TabsContent value="sdk" className="pt-4">
@@ -30,6 +31,9 @@ export function SdkInstructions({ language, service, environment, apiKey, public
       )}
       <TabsContent value="http" className="pt-4">
         <HttpSteps service={service} environment={environment} apiKey={key} />
+      </TabsContent>
+      <TabsContent value="otel" className="pt-4">
+        <OtelSteps service={service} environment={environment} apiKey={key} />
       </TabsContent>
     </Tabs>
   )
@@ -103,6 +107,46 @@ observeflow.Info("booking created", observeflow.Fields{"booking_id": booking.ID}
 http.ListenAndServe(addr, observeflow.Handler(mux))`}
         />
       </Step>
+      <Step n={5} title="Send traces and metrics (optional)">
+        <CodeBlock
+          language="go"
+          code={`import "github.com/ObserveFlow/observeflow-go/observeflowotel"
+
+// Same configuration as observeflow.Configure; uses OpenTelemetry under the hood.
+shutdown, err := observeflowotel.Start(ctx, cfg)
+if err != nil {
+	log.Fatal(err)
+}
+defer shutdown(context.Background())
+
+// Instrument with any OpenTelemetry library, e.g. otelhttp.NewHandler(mux, "server").
+// Pass ctx when reporting, and the error shows on its trace:
+observeflow.Error(err, ctx)`}
+        />
+      </Step>
+    </div>
+  )
+}
+
+/** Any OpenTelemetry SDK can send traces and metrics, configured by the standard variables. */
+function OtelSteps({ service, environment, apiKey }: { service: string; environment: string; apiKey: string }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-[13px] text-fg-secondary">
+        ObserveFlow receives traces and metrics in OpenTelemetry's protocol (OTLP over gRPC, or HTTP at <code className="font-mono text-xs">/v1/traces</code> and{' '}
+        <code className="font-mono text-xs">/v1/metrics</code>). Point any OpenTelemetry SDK or Collector at it with these standard variables:
+      </p>
+      <CodeBlock
+        language="shell"
+        code={`OTEL_EXPORTER_OTLP_ENDPOINT=${INGEST_URL}
+OTEL_EXPORTER_OTLP_PROTOCOL=grpc        # or http/protobuf
+OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20${apiKey}
+OTEL_SERVICE_NAME=${service}
+OTEL_RESOURCE_ATTRIBUTES=deployment.environment.name=${environment}`}
+      />
+      <p className="text-xs text-fg-muted">
+        The API key decides the service and environment the data is filed under. Errors reported with the trace context (trace_id and span_id) link to their trace.
+      </p>
     </div>
   )
 }

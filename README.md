@@ -51,9 +51,12 @@ With `VITE_API_BASE_URL` empty, the dev server proxies `/api` to
 the server's `management.allowed_origins`. `VITE_INGEST_URL` sets the endpoint
 shown in the SDK setup instructions.
 
-The management API (auth, organizations, projects, services, keys, alert rules,
-issue state) is live. Telemetry views return `501` until the server stores
-telemetry for querying. See [docs/api-contract.md](docs/api-contract.md).
+Every screen works against the server. Traces and metrics come from
+OpenTelemetry (OTLP); the "Traces & metrics" tab of a service's setup
+instructions shows the settings. See [docs/api-contract.md](docs/api-contract.md).
+
+For a workspace-wide map of what is built and where the code lives, see
+[../docs/build-status.md](../docs/build-status.md).
 
 ## Scripts
 

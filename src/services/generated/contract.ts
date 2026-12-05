@@ -7,8 +7,8 @@
 //     narrower (string unions where the server says string), so the check
 //     runs in that direction.
 //
-// Telemetry types are not listed: their server endpoints are still 501 and
-// the document does not describe their bodies yet.
+// Traces and metrics are described by the server but not ingested yet: their
+// endpoints answer with empty results of these shapes.
 import type * as G from './api'
 import type * as UI from '@/types/api'
 
@@ -39,4 +39,22 @@ export type Contract = [
   Assert<Matches<UI.NotificationDestination, G.Destination>>,
   Assert<Matches<UI.IssueState, G.IssueState>>,
   Assert<Matches<UI.ApiErrorBody, G.ErrorBody>>,
+  // Telemetry queries.
+  Assert<Matches<UI.Page<UI.LogEntry>, G.PageLogEntry>>,
+  Assert<Matches<UI.LogEntry, G.LogEntry>>,
+  Assert<Matches<UI.Series, G.Series>>,
+  Assert<Matches<UI.Page<UI.Issue>, G.PageIssue>>,
+  Assert<Matches<UI.Issue, G.Issue>>,
+  Assert<Matches<UI.Page<UI.ErrorEvent>, G.PageErrorEvent>>,
+  Assert<Matches<UI.ErrorEvent, G.ErrorEvent>>,
+  Assert<Matches<UI.StackFrame, G.StackFrame>>,
+  Assert<Matches<UI.Page<UI.TraceSummary>, G.PageTraceSummary>>,
+  Assert<Matches<UI.TraceSummary, G.TraceSummary>>,
+  Assert<Matches<UI.Trace, G.Trace>>,
+  Assert<Matches<UI.Span, G.Span>>,
+  Assert<Matches<UI.MetricsResponse, G.MetricsResponse>>,
+  Assert<Matches<UI.OverviewResponse, G.OverviewResponse>>,
+  Assert<Matches<UI.ServiceHealth, G.ServiceHealth>>,
+  Assert<Matches<UI.AlertEvent, G.AlertEvent>>,
+  Assert<Matches<UI.UsageResponse, G.UsageResponse>>,
 ]
