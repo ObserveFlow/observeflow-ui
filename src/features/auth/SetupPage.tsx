@@ -23,12 +23,20 @@ export default function SetupPage() {
   const [done, setDone] = useState(false)
   if (loading) return <PageSpinner />
   // Once this form succeeds, it navigates to onboarding itself.
-  if (status?.initialized && !done) return <Navigate to="/" replace />
+  // Multi-owner: allow another owner when signup.mode is multiple (owner_signup_allowed).
+  if (status && !status.owner_signup_allowed && status.initialized && !done) return <Navigate to="/" replace />
+  if (status && !status.owner_signup_allowed && !status.initialized && !done) return <Navigate to="/login" replace />
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }))
+  const title = status?.multi_owner && status.initialized ? 'Create an owner installation' : 'Set up ObserveFlow'
+  const description = status?.multi_owner && status.initialized
+    ? 'Register a new owner with a dedicated database for your organization.'
+    : 'Create the first administrator for this installation.'
   return (
-    <AuthCard title="Set up ObserveFlow" description="Create the first administrator for this installation.">
+    <AuthCard title={title} description={description}>
       <Callout tone="info" className="mb-4">
-        Public sign-up starts disabled. You can invite your team, or turn sign-up on, from Settings afterwards. On a server you can also run <code className="font-mono text-xs">observeflow bootstrap-admin</code>.
+        {status?.multi_owner
+          ? 'Each owner gets an isolated database. Team members still join through invitations. On a server you can also run observeflow bootstrap-admin.'
+          : <>Public sign-up starts disabled. You can invite your team, or turn sign-up on, from Settings afterwards. On a server you can also run <code className="font-mono text-xs">observeflow bootstrap-admin</code>.</>}
       </Callout>
       <form
         className="flex flex-col gap-4"

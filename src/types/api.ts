@@ -18,6 +18,9 @@ export interface SystemStatus {
   email_delivery: boolean
   version: string
   mode: 'mock' | 'http'
+  signup_mode?: 'single' | 'multiple'
+  owner_signup_allowed?: boolean
+  multi_owner?: boolean
 }
 
 export interface User {

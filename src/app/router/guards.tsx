@@ -26,6 +26,7 @@ export function RedirectIfAuthed() {
 export function RootRedirect() {
   const { session, status, loading } = useAuth()
   if (loading) return <PageSpinner />
+  if (status && status.owner_signup_allowed && !status.initialized) return <Navigate to="/setup" replace />
   if (status && !status.initialized) return <Navigate to="/setup" replace />
   if (!session) return <Navigate to="/login" replace />
   if (!session.user.email_verified) return <Navigate to="/verify-email" replace />

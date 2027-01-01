@@ -62,6 +62,14 @@ export default function LoginPage() {
           </Link>
         </p>
       )}
+      {status?.owner_signup_allowed && (
+        <p className="mt-5 text-center text-[13px] text-fg-muted">
+          Setting up a new installation?{' '}
+          <Link to="/setup" className="font-medium text-primary hover:underline">
+            Create owner account
+          </Link>
+        </p>
+      )}
       {API_MODE === 'mock' && (
         <div className="mt-5 border-t border-border pt-4">
           <Callout tone="info" title="Demo mode">
